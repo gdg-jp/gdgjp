@@ -1,5 +1,5 @@
 import { Badge, Button, Card, EmptyState, Skeleton } from "@gdgjp/design-system";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
 
 export type GalleryItem = {
@@ -42,17 +42,14 @@ export function GalleryGrid({
   const [items, setItems] = useState(firstPage.items);
   const [nextCursor, setNextCursor] = useState(firstPage.nextCursor);
   const [loadState, setLoadState] = useState<LoadState>("idle");
-  const inFlight = useRef<AbortController | null>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
 
   const loadMore = useCallback(async () => {
     if (nextCursor === null || inFlight.current) return;
-    const controller = new AbortController();
-    inFlight.current = controller;
+    inFlight.current = true;
     setLoadState("loading");
     try {
       const res = await fetch(pageUrl(folder, nextCursor), {
-        signal: controller.signal,
         headers: { Accept: "application/json" },
       });
       const body: unknown = res.ok ? await res.json() : null;
@@ -64,26 +61,26 @@ export function GalleryGrid({
       setNextCursor(body.nextCursor);
       setLoadState("idle");
     } catch {
-      if (!controller.signal.aborted) setLoadState("error");
+      setLoadState("error");
     } finally {
-      if (inFlight.current === controller) inFlight.current = null;
+      inFlight.current = false;
     }
   }, [folder, nextCursor]);
 
-  useEffect(() => () => inFlight.current?.abort(), []);
-
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel || nextCursor === null || loadState !== "idle") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-      },
-      { rootMargin: "800px 0px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [loadMore, nextCursor, loadState]);
+  const sentinelRef = useCallback(
+    (sentinel: HTMLDivElement | null) => {
+      if (!sentinel || nextCursor === null || loadState !== "idle") return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+        },
+        { rootMargin: "800px 0px" },
+      );
+      observer.observe(sentinel);
+      return () => observer.disconnect();
+    },
+    [loadMore, nextCursor, loadState],
+  );
 
   if (items.length === 0) {
     return <EmptyState title="No images here yet." />;
