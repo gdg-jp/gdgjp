@@ -329,7 +329,7 @@ function checkLlmFree(app, report) {
       const called = text.match(LLM_SOURCE_TEXT);
       if (imported || called) {
         reasons.push(
-          `${relative(app.directory, file)} ${imported ? `imports ${imported[1]}` : `calls ${called[0]}`}`,
+          `${relative(app.directory, file).split(sep).join("/")} ${imported ? `imports ${imported[1]}` : `calls ${called[0]}`}`,
         );
       }
     }
