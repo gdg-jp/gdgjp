@@ -3,6 +3,7 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/images/gallery.tsx"),
   route("i/:id", "routes/images/detail.tsx"),
+  route("api/images", "routes/api/images/list.ts"),
   route("api/upload", "routes/api/images/upload.ts"),
   route("api/internal/upload", "routes/api/images/internal-upload.ts"),
   route("api/replace/:id", "routes/api/images/replace.ts"),

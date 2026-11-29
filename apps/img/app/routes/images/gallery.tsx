@@ -17,8 +17,9 @@ export function loader({ context, request }: Route.LoaderArgs) {
 }
 
 export default function GalleryPage({ loaderData }: Route.ComponentProps) {
-  const { user, chapters, folders, selection, showChapterBadge, items } = loaderData;
+  const { user, chapters, folders, selection, showChapterBadge, firstPage } = loaderData;
   const uploadFolderId = typeof selection === "number" ? selection : null;
+  const folder = selection === "all" ? null : String(selection);
 
   return (
     <PageShell user={user} size="lg">
@@ -37,15 +38,20 @@ export default function GalleryPage({ loaderData }: Route.ComponentProps) {
         <UploadForm folderId={uploadFolderId} />
         <Suspense fallback={<GalleryGridSkeleton />}>
           <Await
-            resolve={items}
+            resolve={firstPage}
             errorElement={
               <div className="rounded-md border border-danger/40 p-6 text-sm text-danger">
                 Images could not be loaded. Refresh the page to try again.
               </div>
             }
           >
-            {(resolvedItems) => (
-              <GalleryGrid items={resolvedItems} showChapterBadge={showChapterBadge} />
+            {(resolvedPage) => (
+              <GalleryGrid
+                key={folder ?? "all"}
+                firstPage={resolvedPage}
+                folder={folder}
+                showChapterBadge={showChapterBadge}
+              />
             )}
           </Await>
         </Suspense>
