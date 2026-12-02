@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The design fonts (SIL OFL) from google/fonts, put into the local R2 so rendered images load them. */
 const FONTS = [
   [
     "GoogleSansFlex.ttf",
@@ -14,8 +13,8 @@ const FONTS = [
   ["GoogleSansCode.ttf", "ofl/googlesanscode/GoogleSansCode%5Bwght%5D.ttf"],
 ] as const;
 
-export async function seedLocalFonts(cwd: string): Promise<void> {
-  const cache = join(cwd, "node_modules", ".cache", "gdg-fonts");
+export async function seedLocalFonts(cwd: string, persistence: string): Promise<void> {
+  const cache = process.env.GDG_E2E_FONT_CACHE ?? join(cwd, "node_modules", ".cache", "gdg-fonts");
   mkdirSync(cache, { recursive: true });
   for (const [file, path] of FONTS) {
     const local = join(cache, file);
@@ -43,6 +42,8 @@ export async function seedLocalFonts(cwd: string): Promise<void> {
         "--content-type",
         "font/ttf",
         "--local",
+        "--persist-to",
+        persistence,
       ],
       { stdio: "ignore", cwd },
     );

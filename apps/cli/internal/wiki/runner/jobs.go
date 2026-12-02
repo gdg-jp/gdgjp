@@ -13,10 +13,8 @@ import (
 	"time"
 )
 
-// ErrLeaseLost means the server no longer considers this runner the job's owner.
 var ErrLeaseLost = errors.New("job lease lost")
 
-// API is the /api/runner/* client. Every call carries RUNNER_TOKEN and the runner's host.
 type API struct {
 	BaseURL    string
 	Token      string
@@ -158,7 +156,6 @@ func (a *API) Heartbeat(ctx context.Context, version, backend, runningJobID stri
 	return err
 }
 
-// Next leases one job of the given types, long-polling up to wait. nil means none queued.
 func (a *API) Next(ctx context.Context, types []string, wait time.Duration) (*Job, error) {
 	path := "/api/runner/jobs/next?types=" + url.QueryEscape(strings.Join(types, ",")) +
 		fmt.Sprintf("&wait=%d", int(wait.Seconds()))
@@ -187,13 +184,17 @@ func leaseErr(err error) error {
 	return err
 }
 
-func (a *API) ExtendLease(ctx context.Context, jobID string) error {
-	_, err := a.do(ctx, http.MethodPost, "/api/runner/jobs/"+url.PathEscape(jobID)+"/heartbeat", map[string]any{}, nil)
+func (a *API) ExtendLease(ctx context.Context, jobID string, attempts int) error {
+	_, err := a.do(ctx, http.MethodPost, "/api/runner/jobs/"+url.PathEscape(jobID)+"/heartbeat", map[string]int{"attempts": attempts}, nil)
 	return leaseErr(err)
 }
 
-func (a *API) Complete(ctx context.Context, jobID string, result Result) error {
-	_, err := a.do(ctx, http.MethodPost, "/api/runner/jobs/"+url.PathEscape(jobID)+"/result", result, nil)
+func (a *API) Complete(ctx context.Context, jobID string, attempts int, result Result) error {
+	body := struct {
+		Result
+		Attempts int `json:"attempts"`
+	}{Result: result, Attempts: attempts}
+	_, err := a.do(ctx, http.MethodPost, "/api/runner/jobs/"+url.PathEscape(jobID)+"/result", body, nil)
 	return leaseErr(err)
 }
 

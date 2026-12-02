@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { changedSteps, completeSteps, shellQuote } from "../../scripts/run-ci.mjs";
+import { classifyChanges } from "./changed-workspaces.mjs";
 
-// Step commands quote paths for the platform's shell (cmd.exe on Windows).
 function assertIncludes(command, expected) {
   assert.ok(command.includes(expected), `${command}\n  does not include ${expected}`);
 }
@@ -20,6 +23,96 @@ function allSteps(job) {
 function stepByName(job, name) {
   return job.steps.find((step) => step.name === name);
 }
+
+test("PR E2E preparation and source edits use the isolated package runner", () => {
+  for (const path of [
+    "apps/pr/e2e/run.mjs",
+    "apps/pr/e2e/fonts.ts",
+    "apps/pr/e2e/global-setup.ts",
+    "apps/pr/app/lib/crypto.server.ts",
+  ]) {
+    const step = changedSteps("full", [path]).find(([name]) => name === "e2e:@gdgjp/pr");
+    assert.equal(
+      step?.[1],
+      "node scripts/run-isolated-e2e.mjs --workspace @gdgjp/pr -- --reporter=dot,json",
+    );
+    if (!path.includes("/app/")) {
+      assert.equal(classifyChanges([path]).scriptTests, true);
+      assert.match(
+        changedSteps("full", [path]).find(([name]) => name === "test:scripts")?.[1] ?? "",
+        /pr-e2e-isolation\.test\.mjs/,
+      );
+    }
+  }
+});
+
+test("documentation edits run their checker locally and in hosted CI", () => {
+  for (const mode of ["quick", "full"]) {
+    assert.ok(completeSteps(mode).some(([name]) => name === "docs"));
+    assert.ok(changedSteps(mode, ["docs/README.md"]).some(([name]) => name === "docs"));
+  }
+  const job = readWorkflow("ci.yml").jobs["code-comments"];
+  assert.equal(job.if, undefined);
+  assert.equal(
+    stepByName(job, "Check documentation layout and links").run,
+    "node scripts/check-docs.mjs",
+  );
+});
+
+test("workspace boundaries run for source and resolution changes in every delivery path", () => {
+  for (const mode of ["quick", "full"]) {
+    assert.ok(completeSteps(mode).some(([name]) => name === "workspace-boundaries"));
+    for (const file of [
+      "apps/wiki/app/root.tsx",
+      "apps/wiki/tsconfig.json",
+      "packages/gdg-lib/package.json",
+      "packages/design-system",
+      "tsconfig.base.json",
+      "pnpm-workspace.yaml",
+      "package.json",
+      "scripts/check-workspace-boundaries.mjs",
+      ".github/scripts/check-workspace-boundaries.test.mjs",
+    ]) {
+      const step = changedSteps(mode, [file]).find(([name]) => name === "workspace-boundaries");
+      assert.equal(step?.[1], "node scripts/check-workspace-boundaries.mjs", file);
+    }
+  }
+  assert.equal(classifyChanges(["scripts/check-workspace-boundaries.mjs"]).scriptTests, true);
+  assert.match(
+    changedSteps("quick", ["scripts/check-workspace-boundaries.mjs"]).find(
+      ([name]) => name === "test:scripts",
+    )?.[1] ?? "",
+    /check-workspace-boundaries\.test\.mjs/,
+  );
+  const job = readWorkflow("ci.yml").jobs["code-comments"];
+  assert.equal(job.if, undefined);
+  assert.equal(
+    stepByName(job, "Check workspace import boundaries").run,
+    "node scripts/check-workspace-boundaries.mjs",
+  );
+  const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.match(manifest.scripts.lint, /node scripts\/check-workspace-boundaries\.mjs/);
+});
+
+test("comment policy runs for first-party changes locally and for every hosted change", () => {
+  for (const path of ["apps/wiki/app/root.tsx", "apps/cli/cmd/gdg/main.go"]) {
+    assert.ok(
+      changedSteps("quick", [path]).some(
+        ([name, command]) => name === "code-comments" && command.endsWith(" --staged"),
+      ),
+    );
+  }
+  for (const mode of ["quick", "full"]) {
+    assert.ok(completeSteps(mode).some(([name]) => name === "code-comments"));
+  }
+  const job = readWorkflow("ci.yml").jobs["code-comments"];
+  assert.equal(job.if, undefined);
+  assert.equal(job.steps[0].with["fetch-depth"], 0);
+  const check = stepByName(job, "Reject new code comments");
+  assert.equal(check.env.BASE_SHA, "${{ needs.changes.outputs.base }}");
+  assert.equal(check.env.HEAD_SHA, "${{ needs.changes.outputs.head }}");
+  assert.equal(check.run, 'node scripts/check-code-comments.mjs --diff "$BASE_SHA" "$HEAD_SHA"');
+});
 
 test("CSS-only UI changes trigger build, behavior tests and visual checks", () => {
   const steps = changedSteps("full", ["packages/design-system/src/styles/tokens.css"]);
@@ -60,10 +153,10 @@ test("UI unit-test-only changes keep typechecking and related tests without unre
   const steps = changedSteps("full", ["packages/design-system/src/index.test.tsx"]);
   assert.deepEqual(
     steps.map(([name]) => name),
-    ["lint:ui", "typecheck", "test:ui"],
+    ["workspace-boundaries", "lint:ui", "typecheck", "test:ui"],
   );
   assertIncludes(
-    steps[2][1],
+    steps.find(([name]) => name === "test:ui")[1],
     `vitest related --run --reporter=minimal ${shellQuote("src/index.test.tsx")}`,
   );
   for (const extra of [
@@ -120,8 +213,8 @@ test("unit-test-only changes keep typecheck and related tests without production
 });
 
 test("frontend edits without a configured browser suite retain other checks", () => {
-  for (const app of ["sns", "website"]) {
-    const steps = changedSteps("full", [`apps/${app}/app/root.tsx`]);
+  for (const app of ["agent", "mcp"]) {
+    const steps = changedSteps("full", [`apps/${app}/src/index.ts`]);
     assert.ok(steps.some(([name]) => name === "typecheck+build"));
     assert.ok(steps.some(([name]) => name.startsWith("test:")));
     assert.ok(steps.some(([name]) => name.includes("build")));
@@ -169,6 +262,124 @@ test("the selected runtime covers applications", () => {
   );
 });
 
+function collectDeploymentFixture(t, pages, apiExit = 0) {
+  const directory = mkdtempSync(join(tmpdir(), "gdgjp-deploy-observations-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = join(directory, "bin");
+  mkdirSync(bin);
+  const argumentsPath = join(directory, "gh-args.json");
+  writeFileSync(
+    join(bin, "date"),
+    `#!${process.execPath}\nprocess.stdout.write("2026-11-17T00:00:00Z\\n");\n`,
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(bin, "gh"),
+    `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+writeFileSync(process.env.FIXTURE_GH_ARGS, JSON.stringify(process.argv.slice(2)));
+process.stdout.write(process.env.FIXTURE_DEPLOY_PAGES);
+process.exit(Number(process.env.FIXTURE_GH_EXIT));
+`,
+    { mode: 0o700 },
+  );
+  const script = stepByName(
+    readWorkflow("ci.yml").jobs.observations,
+    "Collect deployment attempts",
+  ).run;
+  const run = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
+    cwd: directory,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      GITHUB_REPOSITORY: "fixture/repository",
+      FIXTURE_GH_ARGS: argumentsPath,
+      FIXTURE_GH_EXIT: String(apiExit),
+      FIXTURE_DEPLOY_PAGES: JSON.stringify(pages),
+    },
+  });
+  return {
+    run,
+    args: JSON.parse(readFileSync(argumentsPath, "utf8")),
+    directory,
+    bin,
+    output: join(directory, "local_data/pstack/engineering-health"),
+  };
+}
+
+function recordDeploymentFixture(fixture) {
+  mkdirSync(join(fixture.directory, "scripts"));
+  writeFileSync(
+    join(fixture.directory, "scripts/engineering-health.mjs"),
+    'import { writeFileSync } from "node:fs"; writeFileSync("health-arguments.json", JSON.stringify(process.argv.slice(2)));',
+  );
+  const run = spawnSync(
+    "bash",
+    [
+      "-e",
+      "-o",
+      "pipefail",
+      "-c",
+      stepByName(readWorkflow("ci.yml").jobs.observations, "Record engineering observations").run,
+    ],
+    {
+      cwd: fixture.directory,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fixture.bin}${delimiter}${process.env.PATH}` },
+    },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(readFileSync(join(fixture.directory, "health-arguments.json"), "utf8"));
+}
+
+test("hosted deployment collection preserves complete and incomplete pagination", (t) => {
+  for (const [pages, complete] of [
+    [
+      [
+        { total_count: 2, workflow_runs: [{ id: 1 }] },
+        { total_count: 2, workflow_runs: [{ id: 2 }] },
+      ],
+      true,
+    ],
+    [[{ total_count: 3, workflow_runs: [{ id: 1 }, { id: 2 }] }], false],
+    [[{ total_count: 2, workflow_runs: [{ id: 1 }, { id: 1 }] }], false],
+    [
+      [
+        { total_count: 2, workflow_runs: [{ id: 1 }] },
+        { total_count: 3, workflow_runs: [{ id: 2 }] },
+      ],
+      false,
+    ],
+    [[{ total_count: 0, workflow_runs: [] }], true],
+  ]) {
+    const fixture = collectDeploymentFixture(t, pages);
+    assert.equal(fixture.run.status, 0, fixture.run.stderr);
+    assert.deepEqual(fixture.args.slice(0, 3), ["api", "--paginate", "--slurp"]);
+    assert.match(
+      fixture.args[3],
+      /^repos\/fixture\/repository\/actions\/workflows\/deploy\.yml\/runs\?created=>=.+&per_page=100$/,
+    );
+    const result = JSON.parse(readFileSync(join(fixture.output, "deploy-runs.json"), "utf8"));
+    assert.equal(result.complete, complete);
+    assert.equal(result.workflow_runs.length, pages.flatMap((page) => page.workflow_runs).length);
+    assert.equal(result.source, "github-api:fixture/repository/actions/workflows/deploy.yml/runs");
+    assert.ok(Number.isFinite(Date.parse(result.collectedAt)));
+    assert.ok(recordDeploymentFixture(fixture).includes("--deploy-runs"));
+  }
+});
+
+test("failed hosted deployment collection records unavailable data without an empty success export", (t) => {
+  const fixture = collectDeploymentFixture(t, [], 1);
+  assert.equal(fixture.run.status, 1, fixture.run.stderr);
+  assert.equal(existsSync(join(fixture.output, "deploy-runs.json")), false);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(fixture.output, "deploy-collection.json"), "utf8")),
+    { status: "unavailable", reason: "GitHub deployment history collection failed" },
+  );
+  assert.equal(recordDeploymentFixture(fixture).includes("--deploy-runs"), false);
+});
+
 test("staged UI E2E uses isolated runs, while stateful application E2E stays uncached", () => {
   const ui = changedSteps("full", ["packages/design-system"]).find(([name]) => name === "e2e:ui");
   assert.equal(ui[2].CI, "true");
@@ -184,7 +395,7 @@ test("staged UI E2E uses isolated runs, while stateful application E2E stays unc
     );
     assert.equal(
       step[1],
-      `pnpm --filter @gdgjp/${workspace} exec playwright test --reporter=dot,json`,
+      `node scripts/run-isolated-e2e.mjs --workspace @gdgjp/${workspace} -- --reporter=dot,json`,
     );
   }
 });
@@ -200,11 +411,14 @@ test("Wiki E2E specs and setup changes select the Wiki suite", () => {
     /access-control\.spec\.ts/,
   );
   assert.equal(setupSteps.filter(([name]) => name === "e2e:@gdgjp/wiki").length, 1);
-  assert.match(setupSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[1], /@gdgjp\/wiki test:e2e/);
+  assert.match(
+    setupSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[1],
+    /run-isolated-e2e\.mjs --workspace @gdgjp\/wiki --/,
+  );
   assert.doesNotMatch(setupSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[1], /access-control/);
   assert.equal(appSteps.filter(([name]) => name === "e2e:@gdgjp/wiki").length, 1);
-  assert.equal(appSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[2].GDG_E2E_BUILT, "wiki");
-  assert.equal(specSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[2].GDG_E2E_BUILT, "");
+  assert.equal(appSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[2].GDG_E2E_BUILT, undefined);
+  assert.equal(specSteps.find(([name]) => name === "e2e:@gdgjp/wiki")[2].GDG_E2E_BUILT, undefined);
   assert.ok(
     changedSteps("full", ["apps/wiki/react-router.config.ts"]).some(
       ([name]) => name === "e2e:@gdgjp/wiki",
@@ -215,14 +429,14 @@ test("Wiki E2E specs and setup changes select the Wiki suite", () => {
 test("full CI schedules the Wiki E2E target once", () => {
   const steps = completeSteps("full");
   assert.equal(steps.filter(([name]) => name === "e2e:@gdgjp/wiki").length, 1);
-  assert.equal(steps.filter(([name]) => name.startsWith("e2e")).length, 11);
+  assert.equal(
+    steps.filter(([name]) => name.startsWith("e2e")).length,
+    classifyChanges([], { forceAll: true }).e2e.length,
+  );
   assert.ok(steps.find(([name]) => name === "typecheck+build")[2].PATH);
   assert.ok(steps.find(([name]) => name === "test")[2].PATH);
   for (const app of ["wiki", "accounts", "scheduler", "tinyurl", "img", "pay"]) {
-    assert.equal(
-      steps.find(([name]) => name === `e2e:@gdgjp/${app}`)[2].GDG_E2E_BUILT,
-      "accounts,tinyurl,img,scheduler,wiki,roster,ost,mc",
-    );
+    assert.equal(steps.find(([name]) => name === `e2e:@gdgjp/${app}`)[2].GDG_E2E_BUILT, undefined);
   }
   const names = steps.map(([name]) => name);
   assert.ok(names.indexOf("typecheck+build") < names.indexOf("prepare:e2e:ui"));
@@ -240,7 +454,7 @@ test("Worker build configuration edits select their own E2E using freshly built 
       const browsers = steps.filter(([name]) => name.startsWith("e2e:"));
       assert.equal(browsers.length, 1);
       assert.equal(browsers[0][0], `e2e:@gdgjp/${app}`);
-      assert.equal(browsers[0][2].GDG_E2E_BUILT, app);
+      assert.equal(browsers[0][2].GDG_E2E_BUILT, undefined);
     }
   }
 });
@@ -287,7 +501,7 @@ test("changed CI does not unconditionally typecheck unrelated Node scripts", () 
 
 test("hosted CI builds UI before every clean consumer job", () => {
   const workflow = readWorkflow("ci.yml");
-  for (const jobName of ["typecheck", "test", "build", "e2e"]) {
+  for (const jobName of ["typecheck", "test", "build"]) {
     const job = workflow.jobs[jobName];
     const sharedBuildIndex = job.steps.findIndex(
       (step) =>
@@ -307,65 +521,247 @@ test("hosted CI builds UI before every clean consumer job", () => {
       continue;
     }
     const consumerIndex = flattened.findIndex(
-      (step) =>
-        step.name !== "Build shared UI dependency" &&
-        String(step.run ?? "").includes("@gdgjp/design-system") &&
-        (String(step.run).includes("typecheck") ||
-          String(step.run).includes("test") ||
-          String(step.run).includes("build")),
+      (step) => step.run === `node .github/scripts/run-affected.mjs ${jobName}`,
     );
-    assert.ok(consumerIndex > -1, `${jobName} must have a UI consumer`);
-    assert.ok(
-      flattened.findIndex((step) => step.name === "Build shared UI dependency") < consumerIndex,
-      `${jobName} UI build must precede its consumer`,
-    );
+    assert.ok(consumerIndex > sharedBuildIndex, `${jobName} runs after the UI dependency build`);
   }
-  const buildParallel = workflow.jobs.build.steps.find((step) =>
-    Array.isArray(step.parallel),
-  ).parallel;
   assert.equal(
-    buildParallel.find((step) => step.name === "Build GDG UI").run,
+    stepByName(workflow.jobs.build, "Build GDG UI consumer").run,
     "pnpm --filter @gdgjp/design-system test:consumer",
   );
 });
 
-test("Wiki E2E setup is isolated from Accounts and uploads only the report", () => {
-  const workflow = readWorkflow("ci.yml");
-  const job = workflow.jobs.e2e;
-  assert.equal(stepByName(job, "Create Wiki E2E vars").if, "matrix.app == 'wiki'");
-  assert.equal(stepByName(job, "Prepare Wiki E2E state").if, "matrix.app == 'wiki'");
+test("hosted E2E delegates fixtures, builds and report retention to the isolated runner", () => {
+  const job = readWorkflow("ci.yml").jobs.e2e;
   assert.equal(
-    stepByName(job, "Migrate Accounts local database").if,
-    "matrix.app != 'design-system' && matrix.app != 'wiki'",
+    stepByName(job, "Run E2E testing").run,
+    "pnpm test:e2e --workspace @gdgjp/${{ matrix.app }}",
   );
-  assert.match(
-    stepByName(job, "Create accounts dev vars").run,
-    /GOOGLE_CLIENT_ID=ci-google-client-id\nGOOGLE_CLIENT_SECRET=ci-google-client-secret/,
-  );
-  assert.equal(stepByName(job, "Migrate tinyurl local database").if, "matrix.app == 'tinyurl'");
-  assert.equal(
-    job.steps.findIndex((step) => step.name === "Migrate tinyurl local database") <
-      job.steps.findIndex((step) => step.name === "Run E2E testing"),
-    true,
-  );
-  const wikiVars = stepByName(job, "Create Wiki E2E vars").run;
-  assert.match(wikiVars, /WIKI_E2E_SESSION_SECRET=ci-wiki-e2e-session-secret/);
-  assert.match(wikiVars, /WIKI_E2E_ISSUER=http:\/\/localhost:6173/);
-  assert.match(wikiVars, /WIKI_E2E_PERSIST_TO=\.wrangler\/e2e-state/);
-  assert.match(wikiVars, /APP_URL=http:\/\/localhost:6177/);
-  assert.doesNotMatch(wikiVars, /CLOUDFLARE_API_TOKEN|accounts\.gdgs\.jp/);
-  assert.equal(
-    job.steps.findIndex((step) => step.name === "Create Wiki E2E vars") <
-      job.steps.findIndex((step) => step.name === "Prepare Wiki E2E state"),
-    true,
-  );
-  assert.equal(
-    job.steps.findIndex((step) => step.name === "Prepare Wiki E2E state") <
-      job.steps.findIndex((step) => step.name === "Run E2E testing"),
-    true,
-  );
+  assert.equal(job.strategy["fail-fast"], false);
   assert.equal(stepByName(job, "Upload Playwright report").if, "always()");
-  assert.doesNotMatch(JSON.stringify(job), /continue-on-error/);
+  assert.equal(stepByName(job, "Upload Playwright report").with.path, "local_data/pstack/e2e/");
+  assert.doesNotMatch(
+    JSON.stringify(job),
+    /continue-on-error|\.dev\.vars|migrate:local|e2e:prepare/,
+  );
+  assert.equal(stepByName(job, "Build shared UI dependency"), undefined);
+});
+
+test("job lifecycle verification is selected across local and hosted delivery", () => {
+  const inputs = [
+    "apps/wiki/app/features/jobs/lease.server.ts",
+    "apps/wiki/app/routes/api/runner/jobs-result.ts",
+    "apps/wiki/app/db/schema/jobs.ts",
+    "apps/wiki/app/features/spaces/test-db.ts",
+    "apps/wiki/app/features/agent-api/runner-identity.server.ts",
+    "apps/wiki/migrations/0074_jobs.sql",
+    "apps/cli/internal/wiki/runner/jobs.go",
+    "apps/cli/internal/pr/runner/runner.go",
+    ".agents/skills/verify-job-lifecycle/coverage.json",
+    "scripts/verification/workspace-snapshot.mjs",
+    "pnpm-lock.yaml",
+  ];
+  for (const mode of ["quick", "full"]) {
+    for (const path of inputs) {
+      const selected = changedSteps(mode, [path]);
+      const verifier = selected.find(([name]) => name === "job-lifecycle");
+      assert.match(verifier?.[1] ?? "", /verify-job-lifecycle\/scripts\/verify\.mjs/);
+      assert.match(
+        verifier?.[1] ?? "",
+        /node --test .*verify-job-lifecycle\/scripts\/verify\.test\.mjs/,
+      );
+      assert.equal(classifyChanges([path]).jobLifecycle, true, path);
+      assert.equal(verifier[1].endsWith(" --mutation-proof"), mode === "full");
+    }
+    assert.ok(completeSteps(mode).some(([name]) => name === "job-lifecycle"));
+  }
+  const coverage = JSON.parse(
+    readFileSync(
+      new URL("../../.agents/skills/verify-job-lifecycle/coverage.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  for (const source of coverage.sources) {
+    assert.equal(classifyChanges([source.path]).jobLifecycle, true, source.path);
+  }
+  assert.equal(
+    classifyChanges(["apps/wiki/app/features/comments/comments.server.ts"]).jobLifecycle,
+    false,
+  );
+  assert.ok(!changedSteps("full", ["docs/README.md"]).some(([name]) => name === "job-lifecycle"));
+  const workflow = readWorkflow("ci.yml");
+  assert.equal(
+    workflow.jobs.changes.outputs["job-lifecycle"],
+    "${{ steps.changes.outputs.job-lifecycle }}",
+  );
+  const job = workflow.jobs["job-lifecycle"];
+  assert.equal(job.if, "needs.changes.outputs.job-lifecycle == 'true'");
+  assert.ok(job.steps.some((step) => step.uses === "actions/setup-go@v5"));
+  assert.ok(
+    job.steps.some(
+      (step) =>
+        step.run?.includes(
+          "node --test .agents/skills/verify-job-lifecycle/scripts/verify.test.mjs",
+        ) &&
+        step.run.includes(
+          "node .agents/skills/verify-job-lifecycle/scripts/verify.mjs --mutation-proof",
+        ),
+    ),
+  );
+});
+
+test("Alloy model checks run with mutation proof when their covered sources change", () => {
+  const cases = {
+    "verify-accounts-client-revocation": [
+      "apps/accounts/app/features/developer-apps/oauth-clients.server.ts",
+      "apps/accounts/schema.sql",
+      "apps/accounts/package.json",
+      ".agents/skills/verify-accounts-client-revocation/coverage.json",
+    ],
+  };
+  for (const [skill, inputs] of Object.entries(cases)) {
+    const command = `node .agents/skills/${skill}/scripts/verify.mjs --mutation-proof`;
+    const coverage = JSON.parse(
+      readFileSync(new URL(`../../.agents/skills/${skill}/coverage.json`, import.meta.url), "utf8"),
+    );
+    for (const path of [...inputs, ...Object.keys(coverage.sources)]) {
+      assert.deepEqual(classifyChanges([path]).alloy, [skill], path);
+      for (const mode of ["quick", "full"]) {
+        const step = changedSteps(mode, [path]).find(([name]) => name === `alloy:${skill}`);
+        assert.equal(step?.[1], command, `${mode} ${path}`);
+      }
+    }
+    for (const mode of ["quick", "full"]) {
+      assert.ok(
+        completeSteps(mode).some(([, step]) => step === command),
+        mode,
+      );
+    }
+  }
+  for (const path of ["scripts/verification/alloy.mjs", "scripts/verification/alloy-skill.mjs"]) {
+    assert.deepEqual(classifyChanges([path]).alloy, ["verify-accounts-client-revocation"]);
+  }
+  for (const path of [
+    "docs/README.md",
+    "apps/wiki/app/root.tsx",
+    "apps/pr/e2e/helpers.ts",
+    "apps/pr/app/features/dispatch/dispatch.server.ts",
+  ]) {
+    assert.deepEqual(classifyChanges([path]).alloy, [], path);
+    assert.ok(!changedSteps("full", [path]).some(([name]) => name.startsWith("alloy:")), path);
+  }
+  const workflow = readWorkflow("ci.yml");
+  assert.equal(workflow.jobs.changes.outputs.alloy, "${{ steps.changes.outputs.alloy }}");
+  const job = workflow.jobs.alloy;
+  assert.equal(job.if, "needs.changes.outputs.alloy != '[]'");
+  assert.equal(job.strategy.matrix.skill, "${{ fromJSON(needs.changes.outputs.alloy) }}");
+  assert.ok(job.steps.some((step) => step.uses === "actions/setup-java@v4"));
+  const run = job.steps.find((step) => step.run?.includes("verify.mjs"));
+  assert.equal(run.env.SKILL, "${{ matrix.skill }}");
+  assert.equal(run.run, 'node ".agents/skills/$SKILL/scripts/verify.mjs" --mutation-proof');
+});
+
+test("the ruleset's single required check gates on every CI job", () => {
+  const workflow = readWorkflow("ci.yml");
+  const job = workflow.jobs.required;
+  assert.equal(job.name, "Required checks");
+  assert.equal(job.if, "always()");
+  assert.deepEqual(
+    [...job.needs].sort(),
+    Object.keys(workflow.jobs)
+      .filter((name) => name !== "observations" && name !== "required")
+      .sort(),
+  );
+  assert.match(job.steps.at(-1).run, /\.result == "success" or \.result == "skipped"/);
+});
+
+test("hosted engineering observations run after failures and preserve missing-source status", () => {
+  const workflow = readWorkflow("ci.yml");
+  const job = workflow.jobs.observations;
+  assert.equal(job.if, "always()");
+  const expected = Object.keys(workflow.jobs)
+    .filter((name) => name !== "observations" && name !== "required")
+    .sort();
+  assert.deepEqual([...job.needs].sort(), expected);
+  assert.equal(job.steps[0].with["fetch-depth"], 0);
+  assert.deepEqual(job.permissions, { contents: "read", actions: "read" });
+  assert.equal(stepByName(job, "Collect deployment attempts").env.GH_TOKEN, "${{ github.token }}");
+  assert.equal(stepByName(job, "Record engineering observations").if, "always()");
+  assert.match(
+    stepByName(job, "Record engineering observations").run,
+    /node scripts\/engineering-health\.mjs --since/,
+  );
+  assert.doesNotMatch(JSON.stringify(job), /continue-on-error|synthetic-navigation/);
+  const rum = stepByName(job, "Collect production RUM");
+  assert.equal(
+    rum.if,
+    "always() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  );
+  assert.equal(rum.env.CLOUDFLARE_RUM_API_TOKEN, "${{ secrets.CLOUDFLARE_RUM_API_TOKEN }}");
+  assert.equal(
+    JSON.stringify(job).match(/production-rum\.json/g).length,
+    3,
+    "production RUM may only come from the hosted collector's output",
+  );
+  assert.equal(stepByName(job, "Upload engineering observations").if, "always()");
+  assert.equal(
+    stepByName(job, "Upload engineering observations").with.path,
+    "local_data/pstack/engineering-health/",
+  );
+});
+
+test("hosted production RUM stays unavailable without a token and is passed on only when collected", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "gdgjp-rum-observations-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const job = readWorkflow("ci.yml").jobs.observations;
+  const step = (name, env = {}) =>
+    spawnSync("bash", ["-e", "-o", "pipefail", "-c", stepByName(job, name).run], {
+      cwd: directory,
+      encoding: "utf8",
+      env: { ...process.env, CLOUDFLARE_RUM_API_TOKEN: "", ...env },
+    });
+  const output = join(directory, "local_data/pstack/engineering-health");
+  const skipped = step("Collect production RUM", { CLOUDFLARE_RUM_ACCOUNT_ID: "account" });
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.equal(existsSync(join(output, "production-rum.json")), false);
+  assert.deepEqual(JSON.parse(readFileSync(join(output, "production-rum-collection.json"))), {
+    status: "unavailable",
+    reason: "Cloudflare RUM token or account is not configured",
+  });
+  mkdirSync(join(directory, "scripts"));
+  writeFileSync(
+    join(directory, "scripts/engineering-health.mjs"),
+    'import { writeFileSync } from "node:fs"; writeFileSync("health-arguments.json", JSON.stringify(process.argv.slice(2)));',
+  );
+  const record = (env) => {
+    const result = step("Record engineering observations", env);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(readFileSync(join(directory, "health-arguments.json"), "utf8"));
+  };
+  const window = {
+    OBSERVATION_SINCE: "2026-10-25T00:00:00Z",
+    OBSERVATION_UNTIL: "2026-11-24T00:00:00Z",
+  };
+  assert.equal(record(window).includes("--production-rum"), false);
+  writeFileSync(join(output, "production-rum.json"), "{}");
+  assert.deepEqual(record(window).slice(0, 6), [
+    "--since",
+    "2026-10-25T00:00:00Z",
+    "--until",
+    "2026-11-24T00:00:00Z",
+    "--production-rum",
+    "local_data/pstack/engineering-health/production-rum.json",
+  ]);
+  const failed = step("Collect production RUM", {
+    ...window,
+    CLOUDFLARE_RUM_API_TOKEN: "token",
+    CLOUDFLARE_RUM_ACCOUNT_ID: "account",
+  });
+  assert.equal(failed.status, 1);
+  assert.equal(
+    JSON.parse(readFileSync(join(output, "production-rum-collection.json"))).reason,
+    "Cloudflare RUM collection failed",
+  );
 });
 
 test("deploy builds shared UI before its parallel application builds", () => {
@@ -395,14 +791,17 @@ test("UI gitlink updates run local library checks", () => {
   const steps = changedSteps("full", ["packages/design-system"]);
   assert.deepEqual(
     steps.map(([name]) => name),
-    ["design-harness:scenarios", "e2e:ui"],
+    ["workspace-boundaries", "design-harness:scenarios", "e2e:ui"],
   );
+  const scenarios = steps.find(([name]) => name === "design-harness:scenarios");
+  const browser = steps.find(([name]) => name === "e2e:ui");
   assert.match(
-    steps[0][1],
+    scenarios[1],
     /turbo test:consumer .*&& node scripts\/check-design-harness\.mjs scenarios$/,
   );
-  assert.equal(steps[0][2].CI, "true");
-  assert.match(steps[1][1], /turbo typecheck test test:e2e:browser/);
+  assert.equal(scenarios[2].CI, "true");
+  assert.match(browser[1], /turbo typecheck test test:e2e:browser/);
+  assert.ok(steps.indexOf(scenarios) < steps.indexOf(browser));
   const { tasks } = JSON.parse(readFileSync(new URL("../../turbo.json", import.meta.url), "utf8"));
   assert.deepEqual(tasks["@gdgjp/design-system#test:e2e:browser"].dependsOn, [
     "typecheck",

@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,8 +28,6 @@ import {
   getDeveloperClient,
   listDeveloperClients,
   requireDeveloperAccess,
-  setDeveloperClientEnabled,
-  updateDeveloperClient,
 } from "~/features/developer-apps/oauth-clients.server";
 
 const user = {
@@ -58,7 +58,6 @@ function testEnv(options?: {
   cliToken?: { userId: string; scopes: string } | null;
 }) {
   const calls: Call[] = [];
-  const batches: string[][] = [];
   const active = options?.active ?? true;
   const ownedClient = options && "ownedClient" in options ? options.ownedClient : clientRow;
   const cliToken = options?.cliToken ?? null;
@@ -89,25 +88,7 @@ function testEnv(options?: {
       };
       return statement as D1PreparedStatement;
     },
-    async batch(statements: D1PreparedStatement[]) {
-      batches.push(
-        statements.map(
-          (statement) =>
-            calls.find((call) => call.operation === "run" && call.sql === String(statement))?.sql ??
-            String(statement),
-        ),
-      );
-      // D1 statements are opaque, so assertions use prepare calls recorded below.
-      return statements.map(() => ({ meta: { changes: 1 } }));
-    },
   };
-
-  const preparedSql: string[] = [];
-  const originalPrepare = db.prepare.bind(db);
-  db.prepare = ((sql: string) => {
-    preparedSql.push(sql);
-    return originalPrepare(sql);
-  }) as typeof db.prepare;
 
   const env = {
     DB: db as D1Database,
@@ -119,7 +100,7 @@ function testEnv(options?: {
     AGENTS_CLIENT_ID: "agents",
     PAY_CLIENT_ID: "pay",
   } as Env;
-  return { env, calls, batches, preparedSql };
+  return { env, calls };
 }
 
 beforeEach(() => {
@@ -127,7 +108,6 @@ beforeEach(() => {
   authMocks.requireUser.mockResolvedValue(user);
 });
 
-/** Mirrors oauth-clients.server.ts's private sha256Base64Url, used only to assert its output. */
 async function sha256Base64Url(value: string): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
@@ -193,33 +173,6 @@ describe("developer client access", () => {
     expect(insert?.sql).toContain("client_secret_basic");
   });
 
-  it("revokes access and refresh tokens when disabling a client", async () => {
-    const { env, preparedSql } = testEnv();
-    await setDeveloperClientEnabled(
-      env,
-      new Request("https://accounts.example"),
-      "client-1",
-      false,
-    );
-
-    expect(preparedSql).toContain("DELETE FROM oauthAccessToken WHERE clientId = ?");
-    expect(preparedSql).toContain("DELETE FROM oauthRefreshToken WHERE clientId = ?");
-  });
-
-  it("revokes existing tokens when registered scopes change", async () => {
-    const { env, preparedSql } = testEnv();
-    await updateDeveloperClient(env, new Request("https://accounts.example"), "client-1", {
-      name: "Example",
-      appUrl: "https://example.com/",
-      redirectUris: ["https://example.com/callback"],
-      postLogoutRedirectUris: ["https://example.com/signed-out"],
-      scopes: ["openid", "profile"],
-    });
-
-    expect(preparedSql).toContain("DELETE FROM oauthAccessToken WHERE clientId = ?");
-    expect(preparedSql).toContain("DELETE FROM oauthRefreshToken WHERE clientId = ?");
-  });
-
   it("accepts a valid scoped gdg-cli bearer token", async () => {
     const { env, calls } = testEnv({
       cliToken: { userId: user.id, scopes: '["openid","https://gdgs.jp/scopes/cli"]' },
@@ -250,5 +203,52 @@ describe("developer client access", () => {
       ),
     ).rejects.toMatchObject({ status: 401 });
     expect(authMocks.requireUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("createDeveloperClient on the migrated schema", () => {
+  function migratedEnv() {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec("PRAGMA foreign_keys = ON");
+    const directory = new URL("../../../migrations/", import.meta.url);
+    for (const file of readdirSync(directory).sort()) {
+      raw.exec(readFileSync(new URL(file, directory), "utf8"));
+    }
+    const statement = (sql: string, params: SQLInputValue[] = []) => ({
+      bind: (...next: SQLInputValue[]) => statement(sql, next),
+      first: async () => raw.prepare(sql).all(...params)[0] ?? null,
+      run: async () => ({ meta: { changes: Number(raw.prepare(sql).run(...params).changes) } }),
+    });
+    raw.exec(`INSERT INTO chapters (id, slug, name, kind) VALUES (1, 'tokyo', 'Tokyo', 'gdg')`);
+    raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('user-1', 'Member', 'm@example.com')`);
+    raw.exec(`INSERT INTO memberships (user_id, chapter_id, role, status)
+      VALUES ('user-1', 1, 'member', 'active')`);
+    const db = { prepare: (sql: string) => statement(sql) };
+    return { raw, env: { DB: db } as unknown as Env };
+  }
+
+  it("inserts an enabled client that asks its users for consent", async () => {
+    authMocks.requireUser.mockResolvedValue(user);
+    const { raw, env } = migratedEnv();
+
+    const { client } = await createDeveloperClient(env, new Request("https://accounts.example"), {
+      name: "Example",
+      redirectUris: ["https://example.com/callback"],
+    });
+
+    expect(
+      raw
+        .prepare(
+          `SELECT "userId", disabled, "skipConsent", "enableEndSession", "requirePKCE"
+           FROM "oauthClient" WHERE "clientId" = ?`,
+        )
+        .get(client.clientId),
+    ).toEqual({
+      userId: "user-1",
+      disabled: 0,
+      skipConsent: 0,
+      enableEndSession: 1,
+      requirePKCE: 1,
+    });
   });
 });

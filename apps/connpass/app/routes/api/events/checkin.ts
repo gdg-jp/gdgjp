@@ -1,11 +1,10 @@
-import { getBearerIdentity } from "@gdgjp/gdg-lib";
 import type { ActionFunctionArgs } from "react-router";
-import { accountsBaseUrl } from "~/features/auth/accounts-url.server";
 import {
   canWriteAnyGroup,
   canWriteGroup,
   getAllowedLumaCalendar,
 } from "~/features/auth/authorize.server";
+import { checkinClientIds, connpassIdentity } from "~/features/auth/bearer.server";
 import { checkInWithFetch } from "~/features/connpass/checkin-fetch.server";
 import { checkInInBrowser } from "~/features/connpass/connpass-browser-read.server";
 import { parseCheckinUrl } from "~/features/connpass/ui/checkin";
@@ -16,7 +15,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== "POST")
     return Response.json({ error: "method_not_allowed" }, { status: 405 });
   const { env } = context.cloudflare;
-  const identity = await getBearerIdentity(request, accountsBaseUrl(env));
+  const identity = await connpassIdentity(request, env, checkinClientIds(env));
   if (!identity) return Response.json({ error: "invalid_token" }, { status: 401 });
 
   const body = (await request.json().catch(() => null)) as { url?: unknown } | null;
@@ -28,7 +27,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
   if (connpassCheckin) {
     checkIn = async () => {
       if (!(await canWriteAnyGroup(env.DB, identity))) return "forbidden";
-      // Fast path (KV cookies, no browser); the browser handles relogin and unclear pages.
       const fast = await checkInWithFetch(env, connpassCheckin.url).catch(() => null);
       return fast ?? (await checkInInBrowser(env, connpassCheckin.url));
     };
@@ -52,7 +50,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
   try {
     const result = await checkIn();
     if (result === "forbidden") return Response.json({ error: "forbidden" }, { status: 403 });
-    // Promo lookup only on a fresh check-in; userId is null for Luma, so it yields null there.
     const promoCode =
       result.checkedIn && result.userId ? await env.PROMO_USERS_KV.get(result.userId) : null;
     return Response.json({ ...result, promoCode });

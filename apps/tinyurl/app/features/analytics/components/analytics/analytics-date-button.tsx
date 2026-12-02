@@ -15,7 +15,7 @@ import {
   cn,
 } from "@gdgjp/design-system";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useNavigation, useSearchParams } from "react-router";
 import {
   ANALYTICS_PERIOD_PARAMS,
@@ -64,8 +64,6 @@ export function AnalyticsDateButton({
   const isDesktop = useMediaQuery("(min-width: 640px)");
   const [open, setOpen] = useState(false);
 
-  // Show the pending preset/range during navigation so the trigger label updates
-  // instantly on click, not after the loader finishes.
   const display = useMemo(() => {
     if (navigation.state !== "idle" && navigation.location) {
       const pendingParams = new URLSearchParams(navigation.location.search);
@@ -88,9 +86,11 @@ export function AnalyticsDateButton({
 
   const [range, setRange] = useState<DateRange | null>(initialRange);
 
-  useEffect(() => {
+  const [rangeSource, setRangeSource] = useState(initialRange);
+  if (rangeSource !== initialRange) {
+    setRangeSource(initialRange);
     setRange(initialRange);
-  }, [initialRange]);
+  }
 
   const label =
     display.preset === "custom" && display.startIso && display.endIso

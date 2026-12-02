@@ -1,8 +1,3 @@
-/**
- * Google Chat API helpers used from React Router loaders (Space picker).
- * Message fetch/normalization lives in workers/features/sources/google-chat.ts.
- */
-
 const CHAT_TIMEOUT_MS = 30_000;
 
 export interface ChatSpace {
@@ -12,12 +7,9 @@ export interface ChatSpace {
 }
 
 function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(id));
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
-/** Paginate spaces.list for the Space-selection UI. */
 export async function listGoogleChatSpaces(accessToken: string): Promise<ChatSpace[]> {
   const spaces: ChatSpace[] = [];
   let pageToken: string | undefined;

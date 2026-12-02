@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { STATUSES, STATUS_CHIP, TYPES, TYPE_CHIP } from "../task-options";
 import AssigneeCell from "./AssigneeCell";
@@ -47,6 +47,8 @@ interface TaskRowProps {
   onDelete?: (taskId: string) => void;
 }
 
+const focusOnAttach = (element: HTMLInputElement | null) => element?.focus();
+
 export default function TaskRow({
   task,
   teams,
@@ -63,26 +65,10 @@ export default function TaskRow({
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [editingDesc, setEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState(task.description);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const descInputRef = useRef<HTMLInputElement>(null);
   const skipTitleBlurRef = useRef(false);
 
-  useEffect(() => {
-    if (editingTitle) titleInputRef.current?.focus();
-  }, [editingTitle]);
-
-  useEffect(() => {
-    if (editingDesc) descInputRef.current?.focus();
-  }, [editingDesc]);
-
-  // Sync drafts from props when not actively editing (keeps display in sync after remote updates)
-  useEffect(() => {
-    if (!editingTitle) setTitleDraft(task.title);
-  }, [task.title, editingTitle]);
-
-  useEffect(() => {
-    if (!editingDesc) setDescDraft(task.description);
-  }, [task.description, editingDesc]);
+  if (!editingTitle && titleDraft !== task.title) setTitleDraft(task.title);
+  if (!editingDesc && descDraft !== task.description) setDescDraft(task.description);
 
   const statusOptions: DropdownOption[] = STATUSES.map((s) => ({
     value: s,
@@ -109,7 +95,6 @@ export default function TaskRow({
         if (e.key === "Enter" || e.key === " ") onClick(task.id);
       }}
     >
-      {/* # — focusable button so keyboard users can open the task detail */}
       <td className="whitespace-nowrap px-3 py-2 text-sm text-muted">
         <button
           type="button"
@@ -131,7 +116,6 @@ export default function TaskRow({
         </button>
       </td>
 
-      {/* Status */}
       <td className="overflow-hidden px-3 py-2">
         <DropdownMenu
           value={task.status}
@@ -141,7 +125,6 @@ export default function TaskRow({
         />
       </td>
 
-      {/* Due Date */}
       <td
         className="overflow-hidden px-3 py-2"
         onClick={(e) => e.stopPropagation()}
@@ -153,7 +136,6 @@ export default function TaskRow({
         />
       </td>
 
-      {/* Assignee */}
       <td className="overflow-hidden px-3 py-2">
         <AssigneeCell
           assigneeId={task.assigneeId}
@@ -163,7 +145,6 @@ export default function TaskRow({
         />
       </td>
 
-      {/* Team */}
       <td className="overflow-hidden px-3 py-2">
         {teams.length > 0 ? (
           <DropdownMenu
@@ -177,7 +158,6 @@ export default function TaskRow({
         )}
       </td>
 
-      {/* Dependencies */}
       <td
         className="overflow-hidden px-3 py-2"
         onClick={(e) => e.stopPropagation()}
@@ -191,7 +171,6 @@ export default function TaskRow({
         />
       </td>
 
-      {/* Type */}
       <td className="overflow-hidden px-3 py-2">
         <DropdownMenu
           value={task.type}
@@ -201,11 +180,10 @@ export default function TaskRow({
         />
       </td>
 
-      {/* Title — inline-editable cell */}
       <td className="break-words px-3 py-2 text-sm font-medium text-foreground">
         {editingTitle ? (
           <input
-            ref={titleInputRef}
+            ref={focusOnAttach}
             type="text"
             className="w-full rounded border border-ring px-1 py-0.5 text-sm font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             value={titleDraft}
@@ -258,11 +236,10 @@ export default function TaskRow({
         )}
       </td>
 
-      {/* Description — inline-editable cell */}
       <td className="break-words px-3 py-2 text-sm text-muted">
         {editingDesc ? (
           <input
-            ref={descInputRef}
+            ref={focusOnAttach}
             type="text"
             className="w-full rounded border border-ring px-1 py-0.5 text-sm text-muted focus:outline-none focus:ring-1 focus:ring-ring"
             value={descDraft}

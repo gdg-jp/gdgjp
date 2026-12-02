@@ -6,7 +6,7 @@ import {
   Slider,
   Switch,
 } from "@gdgjp/design-system";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { AudioLines } from "~/components/icons";
 import {
   DEFAULT_DENOISE,
@@ -16,7 +16,6 @@ import {
   type DenoiseState,
 } from "../../protocol";
 
-/** Why the speaker's mic is not going through DeepFilterNet3 although it is on. */
 export const DENOISE_FALLBACK_LABEL: Record<Exclude<DenoiseState, "active" | "off">, string> = {
   loading: "ノイズ除去を準備中（ブラウザ標準で処理中）",
   unsupported: "このブラウザではノイズ除去が使えません（ブラウザ標準で処理中）",
@@ -33,10 +32,6 @@ export function denoiseFallback(
   return state;
 }
 
-/**
- * The operator's per-speaker DeepFilterNet3 switch and strength. The speaker
- * never sees it; their page applies changes live.
- */
 export function DenoiseControl({
   name,
   setting = DEFAULT_DENOISE,
@@ -48,7 +43,11 @@ export function DenoiseControl({
 }) {
   const id = useId();
   const [draft, setDraft] = useState(setting.attenDb);
-  useEffect(() => setDraft(setting.attenDb), [setting.attenDb]);
+  const [draftSource, setDraftSource] = useState(setting.attenDb);
+  if (draftSource !== setting.attenDb) {
+    setDraftSource(setting.attenDb);
+    setDraft(setting.attenDb);
+  }
   return (
     <Popover>
       <PopoverTrigger asChild>

@@ -1,9 +1,13 @@
 import { ThemeProvider } from "@gdgjp/design-system";
-import { installSignedOutReload } from "@gdgjp/gdg-lib/auth/signed-out-reload";
-import { type ReactNode, useEffect } from "react";
+import { useSignedOutReload } from "@gdgjp/gdg-lib/auth/signed-out-reload";
+import type { ReactNode } from "react";
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, useNavigation } from "react-router";
 import type { Route } from "./+types/root";
 import stylesheet from "./app.css?url";
+
+export function loader({ context }: Route.LoaderArgs) {
+  return { accountsUrl: context.cloudflare.env.ACCOUNTS_URL };
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "icon", href: "/app-icon.png", type: "image/png" },
@@ -32,8 +36,7 @@ export function Layout({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
-  // Leave a page whose accounts.gdgs.jp session ended (see gdg-lib).
-  useEffect(() => installSignedOutReload(), []);
+  useSignedOutReload();
   const navigation = useNavigation();
   const isNavigating = navigation.state === "loading";
 

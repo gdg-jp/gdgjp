@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { pickReferences } from "./reference.repository.server";
+import { type DesignReference, pickReferences } from "./reference.repository.server";
 
 describe("pickReferences", () => {
-  const ref = (id: string, kind: string, madeOn: string) => ({
+  const ref = (id: string, kind: DesignReference["kind"], madeOn: string): DesignReference => ({
     id,
     chapterId: 1,
-    kind: kind as "thumbnail",
+    kind,
     event: "",
     madeOn,
     note: "",

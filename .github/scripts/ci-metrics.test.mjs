@@ -5,8 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { playwrightMetrics } from "../../scripts/ci-metrics.mjs";
-import { runConcurrentSteps, runStep, shellQuote } from "../../scripts/run-ci.mjs";
+import { isolatedE2EMetrics, playwrightMetrics } from "../../scripts/ci-metrics.mjs";
+import {
+  recordEngineeringObservations,
+  runConcurrentSteps,
+  runStep,
+  shellQuote,
+} from "../../scripts/run-ci.mjs";
 
 const runner = fileURLToPath(new URL("../../scripts/run-ci.mjs", import.meta.url));
 const fixtureEnv = { ...process.env };
@@ -15,6 +20,49 @@ for (const name of execFileSync("git", ["rev-parse", "--local-env-vars"], { enco
   .split("\n")) {
   delete fixtureEnv[name];
 }
+
+test("isolated E2E metrics read the current run's retained reports and expose missing proof", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "gdg-isolated-e2e-metrics-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, "apps/wiki");
+  mkdirSync(join(directory, ".turbo"), { recursive: true });
+  writeFileSync(
+    join(directory, ".turbo/ci-playwright.json"),
+    JSON.stringify({
+      stats: {
+        startTime: new Date(2000).toISOString(),
+        duration: 50,
+        expected: 3,
+        unexpected: 0,
+        skipped: 1,
+        flaky: 0,
+      },
+      suites: [],
+    }),
+  );
+  const resultPath = join(root, "result.json");
+  writeFileSync(
+    resultPath,
+    JSON.stringify({
+      status: "VERIFIED",
+      selected: ["@gdgjp/wiki", "@gdgjp/accounts"],
+      scratchCleaned: true,
+      reports: [
+        { workspace: "apps/wiki", directory },
+        { workspace: "apps/accounts", directory: join(root, "apps/accounts") },
+      ],
+    }),
+  );
+  const metrics = isolatedE2EMetrics(`unrelated output\nisolated-e2e-result=${resultPath}\n`, 1000);
+  assert.equal(metrics.scratchCleaned, true);
+  assert.deepEqual(metrics.playwright[0].counts, { passed: 3, failed: 0, skipped: 1, flaky: 0 });
+  assert.deepEqual(metrics.missingReports, ["apps/accounts"]);
+  assert.equal(isolatedE2EMetrics("no result marker", 1000), undefined);
+  assert.deepEqual(isolatedE2EMetrics(`isolated-e2e-result=${resultPath}`, 3000).missingReports, [
+    "apps/wiki",
+    "apps/accounts",
+  ]);
+});
 
 test("Playwright metrics distinguish first-test delay, attempts, cached results and stale files", () => {
   const cwd = mkdtempSync(join(tmpdir(), "gdg-playwright-metrics-"));
@@ -85,6 +133,36 @@ test("step metrics record elapsed time and failure exit codes", async () => {
   }
 });
 
+test("named design-system E2E retains its browser report outside apps", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "gdg-ci-ui-report-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(
+    join(cwd, "browser.mjs"),
+    `import { mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("packages/design-system/.turbo", { recursive: true });
+writeFileSync("packages/design-system/.turbo/ci-playwright.json", JSON.stringify({
+  stats: { startTime: new Date().toISOString(), duration: 50, expected: 68,
+    unexpected: 0, skipped: 0, flaky: 0 }, suites: []
+}));`,
+  );
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { runStep } from ${JSON.stringify(runner)};
+const metric = await runStep(["e2e:@gdgjp/design-system", ${JSON.stringify(`'${process.execPath}' browser.mjs`)}]);
+console.log("fixture-metric=" + JSON.stringify(metric));`,
+    ],
+    { cwd, env: fixtureEnv, encoding: "utf8" },
+  );
+  const metric = JSON.parse(output.match(/^fixture-metric=(.+)$/m)[1]);
+  assert.equal(metric.exitCode, 0);
+  assert.equal(metric.playwright.length, 1);
+  assert.equal(metric.playwright[0].directory, "packages/design-system");
+  assert.equal(metric.playwright[0].counts.passed, 68);
+});
+
 test("task summaries preserve task arguments with and without caching", async () => {
   for (const noCache of [false, true]) {
     const metric = await runStep(["command", "echo pnpm exec turbo test -- --reporter=minimal"], {
@@ -110,7 +188,7 @@ const [directory, name] = process.argv.slice(2);
 if (process.env.MINIFLARE_REGISTRY_PATH !== process.env.WRANGLER_REGISTRY_PATH) process.exit(3);
 const mark = (name) => directory + "/" + name;
 if (name === "fail") process.exit(7);
-if (name === "accounts" || name === "tinyurl") mkdirSync(mark("lock"));
+if (name === "accounts" || name === "tinyurl" || name === "sns") mkdirSync(mark("lock"));
 writeFileSync(mark(name + "-start"), "");
 writeFileSync(mark(name + "-registry"), process.env.MINIFLARE_REGISTRY_PATH);
 if (name === "accounts" || name === "wiki") {
@@ -129,7 +207,7 @@ if (name === "active") {
   }
 }
 await setTimeout(50);
-if (name === "accounts" || name === "tinyurl") rmSync(mark("lock"), { recursive: true });
+if (name === "accounts" || name === "tinyurl" || name === "sns") rmSync(mark("lock"), { recursive: true });
 writeFileSync(mark(name + "-done"), "");
 `,
   );
@@ -137,18 +215,21 @@ writeFileSync(mark(name + "-done"), "");
     `e2e:@gdgjp/${name}`,
     [process.execPath, fixture, cwd, name].map(shellQuote).join(" "),
   ];
-  const passed = await runConcurrentSteps([step("accounts"), step("tinyurl"), step("wiki")]);
+  const passed = await runConcurrentSteps([
+    step("accounts"),
+    step("tinyurl"),
+    step("sns"),
+    step("wiki"),
+  ]);
   assert.deepEqual(
     passed.map((metric) => metric.exitCode),
-    [0, 0, 0],
+    [0, 0, 0, 0],
   );
   const registries = ["accounts", "tinyurl", "wiki"].map((name) =>
     readFileSync(join(cwd, `${name}-registry`), "utf8"),
   );
   assert.equal(new Set(registries).size, 3);
   assert.ok(registries.every((path) => !existsSync(path)));
-  // Release the active job only after the parent has observed the failure.
-  // Process startup order is not guaranteed on a loaded machine.
   const originalError = console.error;
   let failed;
   console.error = (...args) => {
@@ -171,7 +252,6 @@ writeFileSync(mark(name + "-done"), "");
 });
 
 test("Go CI retains formatting, every vet analyzer, host builds and all six release targets", (t) => {
-  // The fake go/gofmt/pnpm are shebang scripts found through a ":"-joined PATH.
   if (process.platform === "win32") return t.skip("POSIX-only fixture (shebang executables)");
   const cwd = mkdtempSync(join(tmpdir(), "gdg-ci-go-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -252,6 +332,7 @@ test("an empty index writes a machine-readable zero-step report", () => {
     assert.deepEqual(report.steps, []);
     assert.deepEqual(report.skippedSteps, []);
     assert.deepEqual(report.turboRuns, []);
+    assert.equal(report.engineeringHealth.status, "unavailable");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -261,6 +342,20 @@ test("runtime configuration failures still write a failed report", () => {
   const cwd = mkdtempSync(join(tmpdir(), "gdg-ci-planning-"));
   try {
     execFileSync("git", ["init", "--quiet"], { cwd, env: fixtureEnv });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=CI fixture",
+        "-c",
+        "user.email=ci@example.test",
+        "commit",
+        "--allow-empty",
+        "--message",
+        "fixture",
+      ],
+      { cwd, env: fixtureEnv },
+    );
     mkdirSync(join(cwd, "packages/design-system/src"), { recursive: true });
     writeFileSync(join(cwd, "packages/design-system/src/example.test.ts"), "// fixture\n");
     execFileSync("git", ["add", "packages/design-system/src/example.test.ts"], {
@@ -280,7 +375,52 @@ test("runtime configuration failures still write a failed report", () => {
     const report = JSON.parse(readFileSync(join(cwd, "result.json"), "utf8"));
     assert.equal(report.exitCode, 1);
     assert.match(report.error, /gdgjp.ciNode/);
+    assert.equal(report.engineeringHealth.status, "NOT VERIFIED");
+    const observation = JSON.parse(readFileSync(report.engineeringHealth.path, "utf8"));
+    assert.equal(observation.ciRuns.runs[0].exitCode, 1);
+    assert.equal(observation.productionRum.status, "unavailable");
     assert.deepEqual(report.steps, []);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("engineering observations retain a failed run without claiming missing production data", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "gdg-ci-observations-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd, env: fixtureEnv });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=CI fixture",
+        "-c",
+        "user.email=ci@example.test",
+        "commit",
+        "--allow-empty",
+        "--message",
+        "fixture",
+      ],
+      { cwd, env: fixtureEnv },
+    );
+    const metrics = {
+      schemaVersion: 1,
+      startedAtUnixMs: Date.now(),
+      exitCode: 1,
+      steps: [{ name: "test", exitCode: 1, durationMs: 20 }],
+      skippedSteps: ["e2e:@gdgjp/wiki"],
+    };
+    const receipt = recordEngineeringObservations(metrics, { cwd });
+    assert.equal(receipt.status, "NOT VERIFIED");
+    const report = JSON.parse(readFileSync(receipt.path, "utf8"));
+    assert.equal(report.ciRuns.runs[0].exitCode, 1);
+    assert.equal(report.deployRuns.status, "unavailable");
+    assert.equal(report.syntheticNavigation.status, "unavailable");
+    assert.equal(report.productionRum.status, "unavailable");
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(receipt.path, "../inputs/ci-run.json"), "utf8")),
+      metrics,
+    );
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

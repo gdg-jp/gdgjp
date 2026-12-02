@@ -15,10 +15,18 @@ export type Draft = {
   reviewedBy: string | null;
   approvedBy: string | null;
   approvedAt: number | null;
-  dispatchMediaUrl: string | null;
+  approvedVersion: number | null;
   createdAt: number;
   updatedAt: number;
 };
+
+export const approvedForSending = (draft: Draft) =>
+  draft.status === "approved" && draft.approvedVersion === draft.currentVersion;
+
+export function seenVersion(form: FormData): number | null {
+  const version = Number(form.get("version"));
+  return Number.isInteger(version) && version > 0 ? version : null;
+}
 
 export type DraftVersion = {
   id: number;
@@ -30,6 +38,7 @@ export type DraftVersion = {
   content: unknown;
   playbookVersion: string;
   checkResults: CheckResult[];
+  mediaUrl: string | null;
   createdAt: number;
 };
 

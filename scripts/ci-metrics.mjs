@@ -2,8 +2,25 @@ import { readFileSync } from "node:fs";
 
 export const playwrightReport = ".turbo/ci-playwright.json";
 
+export function isolatedE2EMetrics(output, startedAtUnixMs) {
+  const path = [...output.matchAll(/^isolated-e2e-result=(.+)$/gm)].at(-1)?.[1].trim();
+  if (!path) return undefined;
+  const result = JSON.parse(readFileSync(path, "utf8"));
+  const reports = result.reports.map(({ workspace, directory }) => ({
+    workspace,
+    report: playwrightMetrics(directory, startedAtUnixMs),
+  }));
+  return {
+    resultPath: path,
+    status: result.status,
+    selected: result.selected,
+    scratchCleaned: result.scratchCleaned,
+    playwright: reports.flatMap(({ report }) => (report ? [report] : [])),
+    missingReports: reports.filter(({ report }) => !report).map(({ workspace }) => workspace),
+  };
+}
+
 export function turboMetrics(output) {
-  // Only read summaries named by this process, not other CI runs in the checkout.
   const paths = [...new Set(output.match(/\.turbo\/runs\/[\w-]+\.json/g) ?? [])];
   return paths.map((path) => {
     const summary = JSON.parse(readFileSync(path, "utf8"));
@@ -29,7 +46,6 @@ export function playwrightMetrics(directory, startedAtUnixMs, cached = false) {
     if (error.code === "ENOENT") return undefined;
     throw error;
   }
-  // A process that failed before Playwright started must not reuse an old result.
   if (!cached && Date.parse(report.stats.startTime) < startedAtUnixMs) return undefined;
   const tests = [];
   function visit(suite) {
@@ -56,7 +72,6 @@ export function playwrightMetrics(directory, startedAtUnixMs, cached = false) {
     directory,
     cached,
     durationMs: report.stats.duration,
-    // Includes discovery, server startup and global setup before the first test.
     firstTestDelayMs: starts.length
       ? Math.min(...starts) - Date.parse(report.stats.startTime)
       : null,

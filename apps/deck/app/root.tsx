@@ -1,6 +1,6 @@
 import { ThemeProvider, Toaster, TooltipProvider } from "@gdgjp/design-system";
-import { installSignedOutReload } from "@gdgjp/gdg-lib/auth/signed-out-reload";
-import { type ReactNode, useEffect } from "react";
+import { useSignedOutReload } from "@gdgjp/gdg-lib/auth/signed-out-reload";
+import type { ReactNode } from "react";
 import {
   Links,
   Meta,
@@ -21,12 +21,7 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: ReactNode }) {
   return (
-    <html
-      lang="ja"
-      className="dark"
-      // next-themes sets an inline color-scheme before hydration.
-      suppressHydrationWarning
-    >
+    <html lang="ja" className="dark" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -48,8 +43,7 @@ export function Layout({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
-  // Leave a page whose accounts.gdgs.jp session ended (see gdg-lib).
-  useEffect(() => installSignedOutReload(), []);
+  useSignedOutReload();
   return (
     <ThemeProvider forcedTheme="dark" defaultTheme="dark" storageKey="deck-theme">
       <TooltipProvider delayDuration={300}>

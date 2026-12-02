@@ -12,15 +12,50 @@ import {
 import { availableParallelism, machine, release, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  ALLOY_VERIFIERS,
+  classifyChanges,
+  isE2EHarnessInput,
+} from "../.github/scripts/changed-workspaces.mjs";
+import { isCommentSource } from "./check-code-comments.mjs";
 import { isDesignSourceFile } from "./check-design-harness.mjs";
-import { playwrightMetrics, playwrightReport, turboMetrics } from "./ci-metrics.mjs";
+import { isEffectSource } from "./check-effects.mjs";
+import {
+  isolatedE2EMetrics,
+  playwrightMetrics,
+  playwrightReport,
+  turboMetrics,
+} from "./ci-metrics.mjs";
+
+const jobLifecycleCheck =
+  "node --test .agents/skills/verify-job-lifecycle/scripts/verify.test.mjs && node .agents/skills/verify-job-lifecycle/scripts/verify.mjs";
+
+const alloyStep = (skill) => [
+  `alloy:${skill}`,
+  `node .agents/skills/${skill}/scripts/verify.mjs --mutation-proof`,
+];
 
 const quickSteps = [
+  ["docs", "node scripts/check-docs.mjs"],
+  ["code-comments", "node scripts/check-code-comments.mjs"],
+  ["workspace-boundaries", "node scripts/check-workspace-boundaries.mjs"],
+  ["app-conventions", "node scripts/check-app-conventions.mjs"],
+  ["effects", "node scripts/check-effects.mjs"],
   ["typecheck:node-scripts", "pnpm typecheck:node-scripts"],
+  ["pstack", "node scripts/pstack.mjs doctor"],
+  [
+    "acl-boundaries",
+    "node .agents/skills/verify-acl-boundaries/scripts/verify.mjs --mutation-proof",
+  ],
+  ["job-lifecycle", jobLifecycleCheck],
+  ...ALLOY_VERIFIERS.map(alloyStep),
   ["lint", "pnpm exec biome check . --reporter=github"],
   ["ui-conventions", "node scripts/check-ui-conventions.mjs"],
   ["typecheck+build", "pnpm exec turbo typecheck build --concurrency=6 --output-logs=errors-only"],
-  ["test:scripts", "node --test --test-reporter=dot .github/scripts/*.test.mjs"],
+  [
+    "test:scripts",
+    "node --test --test-reporter=dot .github/scripts/*.test.mjs scripts/verification/*.test.mjs .agents/skills/verify-apps/scripts/*.test.mjs",
+  ],
   [
     "test",
     "pnpm exec turbo test --concurrency=6 --output-logs=errors-only -- --reporter=minimal --pool=threads --maxWorkers=2",
@@ -29,36 +64,22 @@ const quickSteps = [
 ];
 
 const goSteps = quickSteps.filter(([name]) => name === "go");
-const builtE2EApps = ["accounts", "tinyurl", "img", "scheduler", "wiki", "roster", "ost", "mc"];
 
 const fullSteps = [
-  ...quickSteps,
+  ...quickSteps.map(([name, command]) => [
+    name,
+    name === "job-lifecycle" ? `${command} --mutation-proof` : command,
+  ]),
   [
-    // Shared builds and semantic checks already passed in typecheck+build.
     "prepare:e2e:ui",
     "pnpm exec turbo test:consumer build:storybook:test --filter=@gdgjp/design-system --output-logs=errors-only",
   ],
-  // Rebuilds build/storybook with the harness revision stamp, so it must not
-  // overlap the browser suites that serve that directory.
   ["design-harness:scenarios", "node scripts/check-design-harness.mjs scenarios"],
-  // Keep the shared-Accounts chain moving whenever its server is free.
-  ...[
-    "accounts",
-    "scheduler",
-    "tinyurl",
-    "img",
-    "wiki",
-    "roster",
-    "design-system",
-    "pay",
-    "ost",
-    "mc",
-    "connpass",
-  ].map((app) => [
+  ...classifyChanges([], { forceAll: true }).e2e.map((app) => [
     `e2e:@gdgjp/${app}`,
     app === "design-system"
       ? "pnpm --filter @gdgjp/design-system exec playwright test --workers=2 --reporter=dot,json"
-      : `pnpm --filter @gdgjp/${app} test:e2e --reporter=dot,json`,
+      : `node scripts/run-isolated-e2e.mjs --workspace @gdgjp/${app} -- --reporter=dot,json`,
   ]),
 ];
 
@@ -70,9 +91,7 @@ export function completeSteps(mode) {
       command,
       name === "prepare:e2e:ui" || name === "design-harness:scenarios"
         ? { ...runtime, CI: "true" }
-        : name.startsWith("e2e:")
-          ? { ...runtime, GDG_E2E_BUILT: builtE2EApps.join(",") }
-          : runtime,
+        : runtime,
     ],
   );
 }
@@ -86,28 +105,33 @@ const nodeScriptInputPattern =
 const UI_DIRECTORY = "packages/design-system";
 const nodeConfigurationFilePattern =
   /(?:^|\/)(?:package\.json|tsconfig(?:\.[^/]+)?\.json|vite\.config\.[cm]?[jt]s|wrangler\.(?:toml|jsonc?)|react-router\.config\.[cm]?[jt]s)$/;
-const workspaces = new Map([
-  ["apps/accounts", "@gdgjp/accounts"],
-  ["apps/accounts-oidc-client-demo", "@gdgjp/accounts-oidc-client-demo"],
-  ["apps/agent", "@gdgjp/agent"],
-  ["packages/gdg-lib", "@gdgjp/gdg-lib"],
-  ["packages/design-system", "@gdgjp/design-system"],
-  ["apps/go-extension", "@gdgjp/go-extension"],
-  ["apps/img", "@gdgjp/img"],
-  ["apps/mc", "@gdgjp/mc"],
-  ["apps/meet", "@gdgjp/meet"],
-  ["apps/ost", "@gdgjp/ost"],
-  ["apps/pay", "@gdgjp/pay"],
-  ["apps/pr", "@gdgjp/pr"],
-  ["apps/roster", "@gdgjp/roster"],
-  ["apps/scheduler", "@gdgjp/scheduler"],
-  ["apps/sns", "@gdgjp/sns"],
-  ["apps/tinyurl", "@gdgjp/tinyurl"],
-  ["apps/tinyurl-gateway", "@gdgjp/tinyurl-gateway"],
-  ["apps/website", "@gdgjp/website"],
-  ["apps/wiki", "@gdgjp/wiki"],
-  ["apps/connpass", "@gdgjp/connpass"],
-]);
+const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
+const workspaces = new Map(
+  ["apps", "packages"].flatMap((group) => {
+    const directory = join(repositoryRoot, group);
+    if (!existsSync(directory)) return [];
+    return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const manifest = join(directory, entry.name, "package.json");
+      if (
+        !entry.isDirectory() ||
+        !existsSync(manifest) ||
+        `${group}/${entry.name}` === "apps/learn"
+      )
+        return [];
+      const { name } = JSON.parse(readFileSync(manifest, "utf8"));
+      return [[`${group}/${entry.name}`, name]];
+    });
+  }),
+);
+
+const workspacesWithTests = new Set(
+  [...workspaces].flatMap(([directory, name]) => {
+    const { scripts } = JSON.parse(
+      readFileSync(join(repositoryRoot, directory, "package.json"), "utf8"),
+    );
+    return scripts?.test ? [name] : [];
+  }),
+);
 
 const uiAppDirectories = new Set(
   existsSync("apps")
@@ -150,7 +174,6 @@ function expandUiGitlink(files) {
     console.warn("ci:warn UI commit history unavailable; validating the whole UI");
     return files;
   }
-  // Compare the two committed gitlinks, never the submodule's unstaged changes.
   return [
     ...files.filter((file) => file !== UI_DIRECTORY),
     ...changes.stdout
@@ -161,9 +184,6 @@ function expandUiGitlink(files) {
 }
 
 export function changedFiles() {
-  // A pre-commit hook must inspect the index, not the whole working tree. A
-  // developer may have unrelated edits in progress while committing only a
-  // subset of files; `git status` would make those edits run extra CI steps.
   const result = spawn("git", ["diff", "--cached", "--name-only", "-z", "--no-renames"], {
     cwd: process.cwd(),
     stdio: ["ignore", "pipe", "ignore"],
@@ -272,8 +292,6 @@ function workspaceFiles(files, predicate) {
 }
 
 export function changedSteps(mode, files) {
-  // Agent configuration is intentionally versioned but is not application code.
-  // Exclude it from the changed-file CI path used by the pre-commit hook.
   const relevantFiles = files.filter((file) => !preCommitExcludedPathPattern.test(file));
   const nodeFiles = relevantFiles.filter(isNodeFile);
   const uiFiles = nodeFiles.filter(
@@ -302,10 +320,69 @@ export function changedSteps(mode, files) {
       .map((file) => workspaces.get(splitWorkspaceFile(file)[0]))
       .filter((workspace) => workspace !== undefined),
   );
-  // Full UI validation is one Turbo graph: independent checks/builds overlap,
-  // and browser tests wait for the library consumer and Storybook artifacts.
   if (mode === "full") buildWorkspaces.delete("@gdgjp/design-system");
   const steps = [];
+  if (
+    files.some((file) =>
+      /^(?:(?:apps|packages)\/|tsconfig[^/]*\.json$|pnpm-workspace\.yaml$|package\.json$|scripts\/check-workspace-boundaries\.mjs$|\.github\/scripts\/check-workspace-boundaries\.test\.mjs$)/.test(
+        file,
+      ),
+    )
+  ) {
+    steps.push(["workspace-boundaries", "node scripts/check-workspace-boundaries.mjs"]);
+  }
+  if (
+    files.some((file) =>
+      /^(?:apps\/|packages\/gdg-lib\/|scripts\/(?:check-app-conventions\.mjs|app-conventions\.json|dump-schema\.sh)$|\.gitmodules$)/.test(
+        file,
+      ),
+    )
+  ) {
+    steps.push(["app-conventions", "node scripts/check-app-conventions.mjs"]);
+  }
+  if (
+    files.some((file) => file.startsWith("docs/")) ||
+    files.includes("scripts/check-docs.mjs") ||
+    files.includes("scripts/docs-moves.json") ||
+    files.includes("scripts/reorganize-docs.mjs")
+  ) {
+    steps.push(["docs", "node scripts/check-docs.mjs"]);
+  }
+  if (files.some(isCommentSource) || files.includes("scripts/code-comment-exceptions.json")) {
+    steps.push(["code-comments", "node scripts/check-code-comments.mjs --staged"]);
+  }
+  if (
+    files.some(isEffectSource) ||
+    files.some((file) =>
+      /^scripts\/(?:check-effects\.mjs|count-baseline\.mjs|effects-(?:policy|baseline)\.json)$/.test(
+        file,
+      ),
+    )
+  ) {
+    steps.push(["effects", "node scripts/check-effects.mjs"]);
+  }
+  if (classifyChanges(files).engineering) {
+    steps.push(
+      ["pstack", "node scripts/pstack.mjs doctor", nodeEnvironment()],
+      [
+        "acl-boundaries",
+        "node .agents/skills/verify-acl-boundaries/scripts/verify.mjs --mutation-proof",
+        nodeEnvironment(),
+      ],
+    );
+  }
+
+  if (classifyChanges(files).jobLifecycle) {
+    steps.push([
+      "job-lifecycle",
+      `${jobLifecycleCheck}${mode === "full" ? " --mutation-proof" : ""}`,
+      nodeEnvironment(),
+    ]);
+  }
+
+  for (const skill of classifyChanges(files).alloy) {
+    steps.push([...alloyStep(skill), nodeEnvironment()]);
+  }
 
   if (checksNodeScripts) {
     steps.push(["typecheck:node-scripts", "pnpm typecheck:node-scripts", runtime]);
@@ -316,7 +393,6 @@ export function changedSteps(mode, files) {
       (file) => !file.startsWith(`${UI_DIRECTORY}/`) && biomeFilePattern.test(file),
     )
   ) {
-    // Biome owns staged-file selection, including deleted and ignored files.
     steps.push([
       "lint",
       "pnpm exec biome check --staged --files-ignore-unknown=true --no-errors-on-unmatched --reporter=github",
@@ -353,7 +429,6 @@ export function changedSteps(mode, files) {
   }
 
   if (relevantFiles.some((file) => isDesignSourceFile(file))) {
-    // Existing app code predates the harness; only touched files must pass.
     steps.push(["design-harness:source", "node scripts/check-design-harness.mjs source --staged"]);
   }
 
@@ -361,16 +436,12 @@ export function changedSteps(mode, files) {
     (workspace) => mode !== "full" || workspace !== "@gdgjp/design-system" || uiUnitTestsOnly,
   );
   if (typecheckWorkspaces.length > 0 && buildWorkspaces.size > 0) {
-    // A single graph builds shared dependencies once, even without a cache.
-    // Qualified tasks avoid building workspaces that only changed tests.
     const tasks = [
       ...typecheckWorkspaces.map((workspace) => `${workspace}#typecheck`),
       ...[...buildWorkspaces].map((workspace) => `${workspace}#build`),
     ];
     steps.push([
       "typecheck+build",
-      // Native compilers already use their own thread pools. Limit this graph
-      // without capping persistent dev servers or unrelated Turbo tasks.
       `pnpm exec turbo ${tasks.map(shellQuote).join(" ")} --concurrency=6 --output-logs=errors-only`,
       tasks.every((task) => task.startsWith("@gdgjp/design-system#")) ? uiRuntime : runtime,
     ]);
@@ -385,9 +456,25 @@ export function changedSteps(mode, files) {
     ]);
   }
 
-  const scriptTests = relevantFiles.filter((file) =>
-    /^\.github\/scripts\/.*\.test\.mjs$/.test(file),
-  );
+  const scriptTests = [
+    ...new Set(
+      relevantFiles
+        .filter((file) => /^(?:\.github\/scripts|scripts)\/[^/]+\.mjs$/.test(file))
+        .map((file) => file.replace(/^scripts\//, ".github/scripts/"))
+        .map((file) => (file.endsWith(".test.mjs") ? file : file.replace(/\.mjs$/, ".test.mjs")))
+        .filter((file) => existsSync(file)),
+    ),
+  ];
+  if (
+    relevantFiles.some((file) =>
+      /^apps\/pr\/(?:e2e\/(?:run\.mjs|global-setup\.ts|fonts\.ts)|(?:vite|playwright)\.config\.ts|package\.json)$/.test(
+        file,
+      ),
+    ) &&
+    !scriptTests.includes(".github/scripts/pr-e2e-isolation.test.mjs")
+  ) {
+    scriptTests.push(".github/scripts/pr-e2e-isolation.test.mjs");
+  }
   if (
     relevantFiles.some((file) =>
       /^(?:scripts\/(?:run-ci|run-go-ci|run-pre-commit-ci|ci-metrics)\.mjs|turbo\.json|package\.json)$/.test(
@@ -399,6 +486,7 @@ export function changedSteps(mode, files) {
       ".github/scripts/gdg-ui-ci.test.mjs",
       ".github/scripts/ci-metrics.test.mjs",
       ".github/scripts/staged-ui.test.mjs",
+      ".github/scripts/changed-workspaces.test.mjs",
     ]) {
       if (!scriptTests.includes(file)) scriptTests.push(file);
     }
@@ -408,7 +496,15 @@ export function changedSteps(mode, files) {
       scriptTests.push(".github/scripts/design-harness.test.mjs");
     }
   }
-  if (relevantFiles.includes("scripts/run-e2e-dev.mjs")) {
+  if (relevantFiles.includes("scripts/verification/workspace-snapshot.mjs")) {
+    if (!scriptTests.includes(".github/scripts/run-isolated-e2e.test.mjs")) {
+      scriptTests.push(".github/scripts/run-isolated-e2e.test.mjs");
+    }
+  }
+  if (relevantFiles.includes("apps/wiki/tests/e2e/setup.ts")) {
+    scriptTests.push(".github/scripts/wiki-e2e-setup.test.mjs");
+  }
+  if (relevantFiles.some(isE2EHarnessInput)) {
     if (!scriptTests.includes(".github/scripts/e2e-ports.test.mjs")) {
       scriptTests.push(".github/scripts/e2e-ports.test.mjs");
     }
@@ -426,7 +522,6 @@ export function changedSteps(mode, files) {
     (file) => isNodeFile(file) && !file.includes("/e2e/"),
   );
   if (relevantFiles.includes("packages/gdg-lib/scripts/build-acl.mjs")) {
-    // Vitest cannot infer the child-process dependency in this regression test.
     const files = unitTestsByWorkspace.get("@gdgjp/gdg-lib");
     if (!files.includes("scripts/build-acl.test.ts")) files.push("scripts/build-acl.test.ts");
   }
@@ -447,8 +542,7 @@ export function changedSteps(mode, files) {
       }
       continue;
     }
-    // Staged paths select checks; Vitest resolves their imports against the
-    // current working tree, like the other local checks.
+    if (!workspacesWithTests.has(workspace)) continue;
     steps.push([
       `test:${workspace}`,
       `pnpm --filter ${workspace} exec vitest related --run --reporter=minimal --pool=threads --maxWorkers=2 ${workspaceNodeFiles.map(shellQuote).join(" ")}`,
@@ -463,8 +557,6 @@ export function changedSteps(mode, files) {
 
   if (mode === "full") {
     if (changedWorkspaces.has("@gdgjp/design-system") && !uiUnitTestsOnly) {
-      // A preparation step: it runs before, never beside, the browser suites.
-      // Its Playwright config also serves the library consumer build.
       steps.push([
         "design-harness:scenarios",
         "pnpm exec turbo test:consumer --filter=@gdgjp/design-system --output-logs=errors-only && node scripts/check-design-harness.mjs scenarios",
@@ -473,7 +565,6 @@ export function changedSteps(mode, files) {
       steps.push([
         "e2e:ui",
         "pnpm exec turbo typecheck test test:e2e:browser --filter=@gdgjp/design-system --output-logs=errors-only",
-        // A cached browser result must never come from a stale dev server.
         {
           ...uiRuntime,
           GDG_UI_E2E_FILES: JSON.stringify(
@@ -483,9 +574,9 @@ export function changedSteps(mode, files) {
       ]);
     }
     const e2eWorkspaces = new Map();
-    if (relevantFiles.includes("scripts/run-e2e-dev.mjs")) {
+    if (relevantFiles.some(isE2EHarnessInput)) {
       for (const [directory, workspace] of workspaces) {
-        if (existsSync(`${directory}/playwright.config.ts`) && directory !== UI_DIRECTORY) {
+        if (existsSync(`${directory}/playwright.config.ts`)) {
           e2eWorkspaces.set(workspace, null);
         }
       }
@@ -507,30 +598,32 @@ export function changedSteps(mode, files) {
         nodeConfigurationFilePattern.test(file) ||
         /\/playwright\.config\.[cm]?[jt]s$/.test(file) ||
         /^apps\/wiki\/tests\/e2e\/(?:global-setup|setup|run|fixtures|seed)\./.test(file) ||
+        /^apps\/pr\/e2e\/(?:global-setup|fonts|run)\./.test(file) ||
         file.startsWith("apps/pay/e2e/"),
     )) {
       e2eWorkspaces.set(workspace, null);
     }
+    if (relevantFiles.some((file) => file.startsWith("packages/ui-properties/"))) {
+      for (const [directory, workspace] of workspaces) {
+        const spec = ["e2e/ui-properties.spec.ts", "tests/e2e/ui-properties.spec.ts"].find((path) =>
+          existsSync(`${directory}/${path}`),
+        );
+        if (!spec || e2eWorkspaces.get(workspace) === null) continue;
+        e2eWorkspaces.set(workspace, [...new Set([...(e2eWorkspaces.get(workspace) ?? []), spec])]);
+      }
+    }
     for (const [workspace, e2eFiles] of e2eWorkspaces) {
-      if (workspace === "@gdgjp/design-system") continue;
+      if (workspace === "@gdgjp/design-system" && !relevantFiles.some(isE2EHarnessInput)) continue;
       const directory = [...workspaces].find(([, name]) => name === workspace)?.[0];
-      // A frontend edit does not create a browser suite. Only schedule apps
-      // with a configured runner, rather than collecting their unit tests.
       if (!directory || !existsSync(`${directory}/playwright.config.ts`)) continue;
       const e2eArguments = e2eFiles ? ` ${e2eFiles.map(shellQuote).join(" ")}` : "";
-      const command =
-        workspace === "@gdgjp/wiki"
-          ? `pnpm --filter ${workspace} test:e2e --reporter=dot,json${e2eArguments}`
-          : `pnpm --filter ${workspace} exec playwright test --reporter=dot,json${e2eArguments}`;
+      const command = `node scripts/run-isolated-e2e.mjs --workspace ${workspace} -- --reporter=dot,json${e2eArguments}`;
       steps.push([
         `e2e:${workspace}`,
         command,
         {
           ...runtime,
           CI: "true",
-          GDG_E2E_BUILT: builtE2EApps
-            .filter((app) => buildWorkspaces.has(`@gdgjp/${app}`))
-            .join(","),
         },
       ]);
     }
@@ -564,10 +657,8 @@ export async function runConcurrentSteps(steps, options = {}, concurrency = 4) {
   const held = new Set();
   const results = new Map();
   let failed = false;
-  // These suites all own the same Accounts server, vars file and database.
   const resource = ([name]) =>
-    /^e2e:@gdgjp\/(?:accounts|tinyurl|img|scheduler)$/.test(name) ? "accounts" : name;
-  // The UI graph rewrites dist/. Consumers must not read it during that build.
+    /^e2e:@gdgjp\/(?:accounts|tinyurl|img|scheduler|sns)$/.test(name) ? "accounts" : name;
   const resources = (step) =>
     step[0] === "e2e:ui"
       ? ["go", ...[...uiAppDirectories].map((app) => resource([`e2e:@gdgjp/${app}`]))]
@@ -598,8 +689,6 @@ export function runStep(
   [name, command, environment = {}],
   { noCache = false, cacheDirectory } = {},
 ) {
-  // These full-CI phases follow the common build. Only prune their dependencies
-  // when caching is disabled: normal cache keys must retain transitive inputs.
   if (noCache && ["test", "prepare:e2e:ui"].includes(name)) {
     command = command.replaceAll("pnpm exec turbo ", "pnpm exec turbo --only ");
   }
@@ -662,12 +751,16 @@ export function runStep(
       };
       try {
         metric.turboRuns = turboMetrics(Buffer.concat(output).toString());
-        if (name.startsWith("e2e")) {
+        const isolated = isolatedE2EMetrics(Buffer.concat(output).toString(), startedAtUnixMs);
+        if (isolated) {
+          metric.isolatedE2E = isolated;
+          metric.playwright = isolated.playwright;
+        } else if (name.startsWith("e2e")) {
           const directories =
             name === "e2e"
               ? [...workspaces.keys()]
               : [
-                  name === "e2e:ui"
+                  name === "e2e:ui" || name === "e2e:@gdgjp/design-system"
                     ? UI_DIRECTORY
                     : `apps/${name.replace(/^e2e:(?:@gdgjp\/)?/, "")}`,
                 ];
@@ -700,6 +793,35 @@ export function runStep(
     });
     console.log(`ci:start ${name}`);
   });
+}
+
+export function recordEngineeringObservations(metrics, { cwd = process.cwd() } = {}) {
+  const history = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd, stdio: "ignore" });
+  if (history.status !== 0) return { status: "unavailable", reason: "No committed Git history" };
+  const directory = join(
+    cwd,
+    "local_data/pstack/engineering-health",
+    `${metrics.startedAtUnixMs}-${process.pid}`,
+  );
+  const inputs = join(directory, "inputs");
+  mkdirSync(inputs, { recursive: true });
+  writeFileSync(join(inputs, "ci-run.json"), `${JSON.stringify(metrics, null, 2)}\n`);
+  const path = join(directory, "report.json");
+  const result = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("./engineering-health.mjs", import.meta.url)),
+      "--since",
+      new Date(metrics.startedAtUnixMs - 30 * 86_400_000).toISOString(),
+      "--ci-metrics-dir",
+      inputs,
+      "--output",
+      path,
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  if (result.status !== 0) throw new Error(result.stderr || "Engineering observations failed");
+  return { path, status: JSON.parse(readFileSync(path, "utf8")).status };
 }
 
 export async function run(args = process.argv.slice(2)) {
@@ -769,8 +891,6 @@ export async function run(args = process.argv.slice(2)) {
             });
         }
       }
-      // The staged UI graph uses its own full browser pool; don't also compile
-      // Go while it runs. Full CI uses the separately prepared two-worker suite.
       if (backgroundGo && steps.some(([name]) => name === "e2e:ui")) await backgroundGo;
       if (!process.exitCode) {
         metrics.push(
@@ -791,36 +911,38 @@ export async function run(args = process.argv.slice(2)) {
     }
     const durationMs = performance.now() - startedAt;
     mkdirSync(dirname(metricsPath), { recursive: true });
-    writeFileSync(
-      metricsPath,
-      `${JSON.stringify(
-        {
-          schemaVersion: 1,
-          mode,
-          changedOnly,
-          files,
-          cache: noCache ? "disabled" : "default",
-          startedAtUnixMs,
-          durationMs,
-          exitCode: process.exitCode ?? 0,
-          error,
-          runtime: {
-            node: process.version,
-            arch: process.arch,
-            machine: machine(),
-            platform: process.platform,
-            cpus: availableParallelism(),
-          },
-          steps: metrics,
-          skippedSteps: steps
-            .filter(([name]) => !metrics.some((metric) => metric.name === name))
-            .map(([name]) => name),
-          turboRuns: metrics.flatMap((metric) => metric.turboRuns ?? []),
-        },
-        null,
-        2,
-      )}\n`,
-    );
+    const report = {
+      schemaVersion: 1,
+      mode,
+      changedOnly,
+      files,
+      cache: noCache ? "disabled" : "default",
+      startedAtUnixMs,
+      durationMs,
+      exitCode: process.exitCode ?? 0,
+      error,
+      runtime: {
+        node: process.version,
+        arch: process.arch,
+        machine: machine(),
+        platform: process.platform,
+        cpus: availableParallelism(),
+      },
+      steps: metrics,
+      skippedSteps: steps
+        .filter(([name]) => !metrics.some((metric) => metric.name === name))
+        .map(([name]) => name),
+      turboRuns: metrics.flatMap((metric) => metric.turboRuns ?? []),
+    };
+    try {
+      report.engineeringHealth = recordEngineeringObservations(report);
+    } catch (cause) {
+      process.exitCode = 1;
+      report.exitCode = 1;
+      report.engineeringHealth = { status: "error", error: cause.message };
+      console.error(`ci:fail engineering-health ${cause.message}`);
+    }
+    writeFileSync(metricsPath, `${JSON.stringify(report, null, 2)}\n`);
     console.log(`ci:total duration=${formatDuration(durationMs)} metrics=${metricsPath}`);
   }
 }

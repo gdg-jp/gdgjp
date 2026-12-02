@@ -20,7 +20,6 @@ function runnerToken(): string {
 
 const headers = () => ({ authorization: `Bearer ${runnerToken()}`, "x-runner-host": "e2e-runner" });
 
-/** Plays the OCI runner over HTTP: lease the next copy job and return `output` for it. */
 async function runOneJob(request: APIRequestContext, output: unknown) {
   const next = await request.get("/api/runner/jobs/next?types=copy&wait=0", { headers: headers() });
   expect(next.status()).toBe(200);
@@ -52,6 +51,26 @@ async function setUp(page: Page, slug: string) {
   await expect(page.getByText("版 1 を保存しました")).toBeVisible();
 }
 
+test("only a super admin opens /admin/runner", async ({ browser }) => {
+  const visits = [
+    ["as=runner-member&chapter=1:gdg-kwansai:member", 404],
+    ["as=runner-organizer&chapter=1:gdg-kwansai:organizer", 404],
+    ["as=runner-admin&chapter=1:gdg-kwansai:member&admin=1", 200],
+  ] as const;
+  for (const [login, status] of visits) {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`/dev/login?${login}&return_to=/settings`);
+    await expect
+      .soft(page.getByRole("link", { name: "詳しく" }), login)
+      .toHaveCount(status === 200 ? 1 : 0);
+    const response = await page.goto("/admin/runner");
+    expect.soft(response?.status(), login).toBe(status);
+    if (status === 200) await expect(page.getByRole("heading", { name: "キュー" })).toBeVisible();
+    await context.close();
+  }
+});
+
 test("the runner API rejects a wrong token", async ({ request }) => {
   const response = await request.get("/api/runner/jobs/next?types=copy", {
     headers: { authorization: "Bearer nope" },
@@ -69,7 +88,6 @@ test("a runner's copy goes through review and approval; a failing draft gets one
   await page.getByRole("button", { name: "コピーを作る" }).click();
   await expect(page.getByText("コピーのジョブを積みました")).toBeVisible();
 
-  // A copy whose connpass title is only the series name fails a MUST rule → one fix job.
   const bad = structuredClone(copyOutput);
   bad.candidates[0].connpassTitle = "DevFest Kansai 2026";
   const first = await runOneJob(request, bad);
@@ -94,7 +112,6 @@ test("a runner's copy goes through review and approval; a failing draft gets one
   await page.getByRole("button", { name: "承認", exact: true }).click();
   await expect(page.getByText("承認済み", { exact: true })).toBeVisible();
 
-  // A human edit makes a new version and sends it back to review.
   await page.getByLabel("JSON").fill(JSON.stringify({ ...copyOutput, notes: "人が直した" }));
   await page.getByRole("button", { name: "新しい版として保存" }).click();
   await expect(page.getByText("版 3 を保存しました")).toBeVisible();

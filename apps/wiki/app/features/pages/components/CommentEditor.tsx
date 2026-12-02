@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEventListener } from "@gdgjp/gdg-lib/react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import ConfirmDialog from "~/components/ConfirmDialog";
 import TipTapEditor from "~/features/editor/components/TipTapEditor";
@@ -22,7 +23,6 @@ export default function CommentEditor({
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [resetKey, setResetKey] = useState(0);
 
-  // Whether the editor has actual content (not just an empty ProseMirror doc)
   const isDirty = (() => {
     if (!contentJson) return false;
     try {
@@ -39,15 +39,9 @@ export default function CommentEditor({
     }
   })();
 
-  // Register beforeunload when dirty
-  useEffect(() => {
-    if (!isDirty) return;
-    function handleBeforeUnload(e: BeforeUnloadEvent) {
-      e.preventDefault();
-    }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isDirty]);
+  useEventListener(isDirty && typeof window !== "undefined" ? window : null, "beforeunload", (e) =>
+    e.preventDefault(),
+  );
 
   function handleCancel() {
     if (isDirty) {
@@ -62,15 +56,14 @@ export default function CommentEditor({
     onSubmit(contentJson);
   }
 
-  // Reset after successful submission (when isSubmitting returns to false after a cycle)
-  const wasSubmittingRef = useRef(false);
-  useEffect(() => {
-    if (wasSubmittingRef.current && !isSubmitting) {
+  const [wasSubmitting, setWasSubmitting] = useState(isSubmitting);
+  if (wasSubmitting !== isSubmitting) {
+    setWasSubmitting(isSubmitting);
+    if (!isSubmitting) {
       setContentJson("");
       setResetKey((k) => k + 1);
     }
-    wasSubmittingRef.current = isSubmitting;
-  }, [isSubmitting]);
+  }
 
   return (
     <div className="flex flex-col gap-2">

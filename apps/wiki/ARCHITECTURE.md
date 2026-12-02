@@ -4,7 +4,7 @@
 このファイルは「コードがどこにあるか」だけを扱う。散文は置かない。表と箇条書きだけ。
 
 - このマップは**ファイルを移動したら同じ変更内で更新する契約**。更新しないマップは即座に嘘になる。
-- 全体計画とステージ分割は `docs/wiki-refactoring/index.md`。
+- 全体計画とステージ分割は `docs/plans/wiki-refactoring/index.md`。
 - Stage 06 完了（最終）。`app/lib/` は横断プリミティブ 8 本のみ、ドメインコードは `app/features/<domain>/` に
   集約済み、非テストソースは 1 ファイル 400 行以下（`file-size.test.ts` の縮小専用 allowlist で例外 2 本を固定）。
   大きかったファイルは同一ディレクトリ内の焦点モジュール（`<domain>/<name>.server.ts` の分割、`components/<Name>/`
@@ -35,7 +35,7 @@
 | 通知（メール / FCM / Discord） | `app/features/notifications/` — README あり |
 | タスク | サーバ・UI は `app/features/tasks/`（README あり）。ルートは `app/routes/tasks/`, `app/routes/api/tasks/`。リマインダ cron は `app/features/discord/reminders.server.ts` |
 | DB スキーマ | `app/db/schema/`（ドメイン別モジュール。テーブル割り当ては下の「DB スキーマ」節） |
-| 横断プリミティブ（DB / 時刻 / 色 / URL / キュー振り分け / 章ディレクトリ / OG 画像） | `app/lib/`（8 本のみ: `db.server.ts`, `utils.ts`, `time.ts`, `color-utils.ts`, `url-extract.ts`, `queue-processors.server.ts`, `chapter-directory.server.ts`, `og-image.server.tsx`） |
+| 横断プリミティブ（DB / 時刻 / 色 / キュー振り分け / 章ディレクトリ / OG 画像） | `app/lib/`（6 本のみ: `db.server.ts`, `time.ts`, `color-utils.ts`, `queue-processors.server.ts`, `chapter-directory.server.ts`, `og-image.server.tsx`） |
 | アプリシェル UI | `app/components/`（10 本 + `ui/` プリミティブのみ。それ以外は feature 配下） |
 
 ## ルート構成
@@ -97,12 +97,12 @@ app/routes/
 
 ## 配置ルール
 
-（`docs/wiki-refactoring/index.md` §2 の転記。ステージ 02〜06 が実現する目標状態。）
+（`docs/plans/wiki-refactoring/index.md` §2 の転記。ステージ 02〜06 が実現する目標状態。）
 
 1. **ドメインを持つコードは `app/features/<domain>/` に置く。** サーバ・クライアント・UI・テストを
    同居させる。UI は `app/features/<domain>/components/`。
 2. **`app/lib/` に残すのは、どのドメインにも属さない横断プリミティブだけ。** 残すもの:
-   `db.server.ts` (fan-in 91), `utils.ts`, `time.ts`, `color-utils.ts`, `url-extract.ts`,
+   `db.server.ts` (fan-in 91), `time.ts`, `color-utils.ts`,
    `queue-processors.server.ts`（キュー振り分けのディスパッチャ）, `chapter-directory.server.ts`,
    `og-image.server.tsx`。**新規ファイルを `app/lib/` に足すことは原則禁止**（architecture
    テストでホワイトリスト固定）。
@@ -126,6 +126,7 @@ app/routes/
 | Worker entry（fetch / scheduled / queue） | `workers/app.ts` |
 | Durable Object | `workers/collab-durable-object.ts`, `workers/source-import-durable-object.ts` |
 | v1 生成（撤去済み、空クラス） | `workers/decommissioned.ts` |
+| ステージングへの DO ストレージ複製（service binding 専用 RPC） | `workers/staging-snapshot.ts` |
 
 ## 読まないファイル
 
@@ -161,6 +162,7 @@ app/routes/
 | `app/routes/api/agent/architecture.test.ts` | エージェント読み取り API が Vectorize / embedding を使わない |
 | `workers/app.scheduled.test.ts` | `scheduled` の 2 cron 分岐が移動後の feature モジュールへ届く（cron は本番のみ実行） |
 | `tests/architecture/test-colocation.test.ts` | ユニットテストが被験ソースの隣に `<subject>.test.ts` で置かれている |
+| `tests/architecture/google-oauth-ownership.test.ts` | Drive ファイル API が OAuth モジュールの型・値を再公開しない。TypeScript の export symbol から実際の所有元を検査する |
 | `tests/architecture/file-size.test.ts` | 非テストソースは 1 ファイル 400 行以下。例外は縮小専用 allowlist（現在 2 本）で凍結 |
 | `tests/architecture/layering.test.ts` | Stage 05 の配置ルール: `app/lib/` の中身固定 / `app/components/` はシェルのみ / `app/features/` は routes を import しない / app 層は worker の persistence・orchestration 内部へ届かない |
 | `tests/architecture/route-urls.test.ts` | `app/routes.ts` が公開する URL 全集合（スナップショット固定） |
@@ -169,3 +171,4 @@ app/routes/
 | `tests/architecture/source-surface-exclusions.test.ts` | conversation ソースが 3 サーフェスで DB クエリ時に除外される |
 | `tests/architecture/search-source-exclusions.test.ts` | キーワード `/search` が生ソースを引かない（pages FTS のみ） |
 | `tests/architecture/agent-workspace-routes.test.ts` | エージェント API のパス解決契約（contracts / paths / wiki-adapter 横断） |
+| `tests/architecture/admin-route-gates.test.ts` | `/admin` 配下の子ルートの loader / action がそれぞれ `requireAdmin` を呼ぶ（レイアウトの loader は子と並列に走るので、それだけでは守れない） |

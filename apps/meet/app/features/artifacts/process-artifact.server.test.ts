@@ -37,6 +37,17 @@ const ACTIVE_MEETING: MeetingRecord = {
 
 function createFakeProcessDb(connection: GoogleConnectionRow, meeting: MeetingRecord | null) {
   const byDriveId = new Map<string, ArtifactRecord>();
+  const transcriptStats = new Map<
+    string,
+    {
+      transcript: string;
+      conference_record: string;
+      status: string;
+      attempts: number;
+      collected_at: string | null;
+      last_error: string | null;
+    }
+  >();
 
   const toRow = (a: ArtifactRecord) => ({
     id: a.id,
@@ -98,9 +109,26 @@ function createFakeProcessDb(connection: GoogleConnectionRow, meeting: MeetingRe
             const hit = byDriveId.get(String(args[0]));
             return (hit ? toRow(hit) : null) as T | null;
           }
+          if (sql.includes("FROM conference_transcript_stats WHERE transcript = ?")) {
+            return (transcriptStats.get(String(args[0])) ?? null) as T | null;
+          }
           throw new Error(`未対応の first(): ${sql}`);
         },
         async run() {
+          if (sql.includes("INSERT OR IGNORE INTO conference_transcript_stats")) {
+            const [transcript, conferenceRecord] = args as [string, string];
+            if (!transcriptStats.has(transcript)) {
+              transcriptStats.set(transcript, {
+                transcript,
+                conference_record: conferenceRecord,
+                status: "pending",
+                attempts: 0,
+                collected_at: null,
+                last_error: null,
+              });
+            }
+            return { success: true, meta: { changes: 1 } };
+          }
           if (sql.includes("INSERT INTO artifacts")) {
             const [
               id,
@@ -155,6 +183,7 @@ function createFakeProcessDb(connection: GoogleConnectionRow, meeting: MeetingRe
   return {
     db: db as unknown as D1Database,
     artifacts: () => [...byDriveId.values()],
+    transcriptStats,
   };
 }
 
@@ -264,6 +293,11 @@ describe("processArtifactJob", () => {
       driveFileId: "doc-shared-1",
     });
     expect(queueSend).toHaveBeenCalledWith({ type: "share_artifact", artifactId: "art-1" });
+    expect(queueSend).toHaveBeenCalledWith({
+      type: "collect_transcript_stats",
+      conferenceRecord: "conferenceRecords/conf-1",
+      transcript: "conferenceRecords/conf-1/transcripts/tr-1",
+    });
   });
 
   it("親フォルダーに同スペース別会議のファイルが混在していても、今回の録画に対応するチャット記録 1 件だけを拾う", async () => {
@@ -295,7 +329,6 @@ describe("processArtifactJob", () => {
       if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) {
         return Response.json({
           files: [
-            // 別会議のチャット記録（名前も作成時刻も異なる）
             {
               id: "chat-other-meeting",
               name: "abc-defg-hij (2026-11-12 19:00 GMT+9) - チャットの記録",
@@ -303,7 +336,6 @@ describe("processArtifactJob", () => {
               webViewLink: "https://drive.google.com/file/d/chat-other-meeting/view",
               createdTime: "2026-11-12T11:05:00.100Z",
             },
-            // 名前は前方一致するが作成時刻が 5 分離れている無関係ファイル
             {
               id: "chat-too-far",
               name: "abc-defg-hij (2026-11-19 19:00 GMT+9) - メモ",
@@ -311,7 +343,6 @@ describe("processArtifactJob", () => {
               webViewLink: "https://drive.google.com/file/d/chat-too-far/view",
               createdTime: "2026-11-19T11:10:00.000Z",
             },
-            // 今回の録画の 0.05 秒後に作られた本物のチャット記録
             {
               id: "chat-current-meeting",
               name: "abc-defg-hij (2026-11-19 19:00 GMT+9) - チャットの記録",

@@ -1,9 +1,8 @@
-import { GdgAccountMenu, GdgAppLauncher } from "@gdgjp/gdg-lib/ui";
+import { GdgAccountMenu, GdgAppLauncher, gdgAppLinks } from "@gdgjp/gdg-lib/ui";
 import type { ReactNode } from "react";
 
 export type TopBarUser = { name: string; email: string; image: string | null };
 
-/** Header: brand (or a page title) on the left, the shared GDG app launcher and account menu on the right. */
 export function TopBar({
   user,
   accountsUrl,
@@ -21,7 +20,7 @@ export function TopBar({
         </a>
       )}
       <span className="dk-spacer" />
-      <GdgAppLauncher ariaLabel="アプリ一覧" />
+      <GdgAppLauncher apps={gdgAppLinks(accountsUrl)} ariaLabel="アプリ一覧" />
       <GdgAccountMenu
         accountUrl={`${accountsUrl}/dashboard`}
         onSignOut={() => window.location.assign("/auth/signout")}

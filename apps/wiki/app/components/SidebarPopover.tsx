@@ -1,3 +1,4 @@
+import { useEventListener } from "@gdgjp/gdg-lib/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -19,7 +20,6 @@ export default function SidebarPopover({
   const panelRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<PopoverPosition | null>(null);
 
-  // Calculate the anchor position when it can change while the panel is open.
   const updatePosition = useCallback(() => {
     const anchor = anchorRef.current;
     if (!anchor) return;
@@ -50,28 +50,17 @@ export default function SidebarPopover({
     };
   }, [open, updatePosition]);
 
-  // Close on Escape
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useEventListener("document", "keydown", (e) => {
+    if (open && e.key === "Escape") onClose();
+  });
 
-  // Close on click outside (excluding popover panel and anchor button)
-  useEffect(() => {
+  useEventListener("document", "mousedown", (e) => {
     if (!open) return;
-    function onMouseDown(e: MouseEvent) {
-      const target = e.target as Node;
-      if (panelRef.current?.contains(target)) return;
-      if (anchorRef.current?.contains(target)) return;
-      onClose();
-    }
-    document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [open, onClose, anchorRef]);
+    const target = e.target as Node;
+    if (panelRef.current?.contains(target)) return;
+    if (anchorRef.current?.contains(target)) return;
+    onClose();
+  });
 
   if (!open || !pos) return null;
 

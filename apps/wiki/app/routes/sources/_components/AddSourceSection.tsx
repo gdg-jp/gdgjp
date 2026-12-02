@@ -5,7 +5,8 @@ import {
   DropdownMenuTrigger,
 } from "@gdgjp/design-system";
 
-import { useEffect, useRef, useState } from "react";
+import { useMountEffect } from "@gdgjp/gdg-lib/react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChapterSelect, VisibilitySelect } from "~/features/sources/components/source-selects";
 import { isSourceVisibility, sourceVisibilityNeedsChapter } from "~/features/sources/shared";
@@ -14,13 +15,6 @@ import { StagedCandidateList } from "./StagedCandidateList";
 import { useDrivePicker } from "./use-drive-picker";
 import { useSourceStaging } from "./use-source-staging";
 
-/**
- * The `/sources` "add candidate" panel: Drive picker, Chat spaces, Discord
- * channels, and raw URLs are staged locally (see `useSourceStaging`), then
- * submitted as one batch with a shared visibility / chapter scope.
- * `discordError` / `needsDiscord*` are kept here (not inside the dialog) so an
- * auth hint or duplicate message shows in this section after the dialog closes.
- */
 import { Icons } from "@gdgjp/design-system";
 import { REGISTRATIONS, SOURCE_KINDS } from "~/features/sources/kinds";
 export function AddSourceSection({
@@ -71,11 +65,11 @@ export function AddSourceSection({
     visibility && (!needsChapter || chapter) && candidates.length > 0 && urlCandidatesValid,
   );
 
-  useEffect(() => {
+  useMountEffect(() => {
     if (chatSpacesLoadStarted.current) return;
     chatSpacesLoadStarted.current = true;
     void loadChatSpaces();
-  }, []);
+  });
 
   async function loadChatSpaces() {
     setChatError(null);

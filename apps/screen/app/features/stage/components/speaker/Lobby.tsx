@@ -1,5 +1,6 @@
 import { Button, Input } from "@gdgjp/design-system";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useClientValue } from "@gdgjp/gdg-lib/react";
+import { type FormEvent, useRef, useState } from "react";
 import { Help } from "~/components/Help";
 import { LevelBars } from "~/components/LevelBars";
 import {
@@ -18,7 +19,6 @@ import { useLevel } from "~/features/rtc/use-level";
 import type { LocalMedia } from "~/features/rtc/use-local-media";
 import { CamControl, MicControl, ShareToggle, SpeakerControl, SwitchShare } from "./MediaControls";
 
-/** Device check before entering the room (Q16/Q23). */
 export function Lobby({
   stageName,
   media,
@@ -34,9 +34,7 @@ export function Lobby({
 }) {
   const { t } = useI18n();
   const level = useLevel(media.mic, media.micOn);
-  const [tabAudio, setTabAudio] = useState(true);
-  useEffect(() => setTabAudio(canShareTabAudio(navigator.userAgent)), []);
-  // Join is always pressable; a missing name is explained right at the field.
+  const tabAudio = useClientValue(() => canShareTabAudio(navigator.userAgent), true);
   const [nameError, setNameError] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const submit = (e: FormEvent) => {

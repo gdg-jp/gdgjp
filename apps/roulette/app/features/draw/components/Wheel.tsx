@@ -1,6 +1,6 @@
-import { type Ref, useEffect, useState } from "react";
+import { useInterval, useMediaQuery } from "@gdgjp/gdg-lib/react";
+import { type Ref, useState } from "react";
 import type { Segment, SegmentTone } from "~/features/prizes/odds";
-import { reducedMotion } from "../feedback";
 
 const RIM = 200;
 const FACE = 176;
@@ -46,19 +46,12 @@ function star(radius: number) {
 
 export type LightMode = "idle" | "spin" | "tension" | "celebrate" | "off";
 
-/**
- * Marquee bulbs on the rim: a slow chase at rest, fast while spinning, red and
- * yellow flashing through a chance, blinking on a win.
- */
 function Lights({ mode }: { mode: LightMode }) {
   const [phase, setPhase] = useState(0);
-  useEffect(() => {
-    if (mode === "off" || reducedMotion()) return;
-    const interval =
-      mode === "spin" ? 70 : mode === "tension" ? 110 : mode === "celebrate" ? 160 : 420;
-    const timer = setInterval(() => setPhase((value) => value + 1), interval);
-    return () => clearInterval(timer);
-  }, [mode]);
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const interval =
+    mode === "spin" ? 70 : mode === "tension" ? 110 : mode === "celebrate" ? 160 : 420;
+  useInterval(() => setPhase((value) => value + 1), mode === "off" || reduced ? null : interval);
   return (
     <g>
       {Array.from({ length: BULBS }, (_, i) => {
@@ -86,11 +79,6 @@ function Lights({ mode }: { mode: LightMode }) {
   );
 }
 
-/**
- * The roulette wheel. `rotation` is the resting angle; while spinning, the
- * caller drives the `wheelRef` group's transform directly so React does not
- * re-render every frame.
- */
 export function Wheel({
   segments,
   rotation,
@@ -106,7 +94,6 @@ export function Wheel({
   highlight?: number;
   lights: LightMode;
   dimmed?: boolean;
-  /** Smaller when the result matters more than the wheel (already spun). */
   compact?: boolean;
   wheelRef?: Ref<SVGGElement>;
   pointerRef?: Ref<SVGGElement>;
@@ -174,7 +161,6 @@ export function Wheel({
   );
 }
 
-/** Flick the pointer back as a slice boundary passes it. */
 export function flickPointer(element: SVGGElement | null) {
   element?.animate([{ transform: "rotate(-26deg)" }, { transform: "rotate(0deg)" }], {
     duration: 160,

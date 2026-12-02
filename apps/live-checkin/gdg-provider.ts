@@ -1,6 +1,6 @@
 import type { OIDCConfig, OIDCUserConfig } from "next-auth/providers";
+import { accountsUrl } from "./lib/endpoints";
 
-// OIDC の UserInfo レスポンスの型定義
 interface GDGUserProfile {
   sub: string;
   name?: string;
@@ -15,10 +15,11 @@ export function GDGAccounts(
     id: "gdg-accounts",
     name: "GDG Accounts",
     type: "oidc",
-    issuer: "https://accounts.gdgs.jp",
-    wellKnown: "https://accounts.gdgs.jp/.well-known/openid-configuration",
+    issuer: accountsUrl(),
+    wellKnown: `${accountsUrl()}/.well-known/openid-configuration`,
     clientId: process.env.GDG_CLIENT_ID,
     clientSecret: process.env.GDG_CLIENT_SECRET,
+    idToken: false,
     authorization: {
       params: {
         scope: "openid profile email https://gdgs.jp/scopes/chapters",

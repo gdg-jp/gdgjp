@@ -1,11 +1,11 @@
 import type { ActionFunctionArgs } from "react-router";
 import { agentUnauthorized, resolveAgentWorkspace } from "~/features/agent-api/workspace.server";
+import { developerAppWriteRefused, writesAllowed } from "~/features/agent-api/write-access.server";
 import { createSource } from "~/features/sources/sources.server";
 import { requireSpaceForIdentity } from "~/features/spaces/access.server";
 import { DEFAULT_SPACE_SLUG } from "~/features/spaces/shared";
 import { getDb } from "~/lib/db.server";
 
-/** POST /api/agent/sources — register a source as the Bearer token's user. */
 export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== "POST") {
     return Response.json({ error: "method_not_allowed" }, { status: 405 });
@@ -14,6 +14,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const { env } = context.cloudflare;
   const resolved = await resolveAgentWorkspace(request, env);
   if (!resolved) return agentUnauthorized();
+  if (!writesAllowed(resolved.identity.client)) return developerAppWriteRefused();
 
   const body = (await request.json().catch(() => null)) as {
     url?: unknown;

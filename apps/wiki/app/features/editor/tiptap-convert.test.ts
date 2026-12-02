@@ -57,6 +57,29 @@ describe("tiptapToMarkdown", () => {
   });
 });
 
+describe("tiptapToMarkdown tables", () => {
+  const cell = (text: string) => ({
+    type: "tableCell",
+    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+  });
+  const table = (...texts: string[]): TipTapDoc => ({
+    type: "doc",
+    content: [{ type: "table", content: [{ type: "tableRow", content: texts.map(cell) }] }],
+  });
+
+  it("escapes a pipe so it stays inside its cell", () => {
+    expect(tiptapToMarkdown(table("a|b", "c"))).toBe("| a\\|b | c |\n| --- | --- |");
+  });
+
+  it("escapes a backslash before a pipe so the pipe cannot end the cell", () => {
+    const markdown = tiptapToMarkdown(table("path\\", "|x"));
+    expect(markdown.split("\n")[0]).toBe("| path\\\\ | \\|x |");
+    const row = markdown.split("\n")[0].slice(2, -2);
+    const unescapedPipes = row.match(/(?<!\\)(?:\\\\)*\|/g) ?? [];
+    expect(unescapedPipes).toHaveLength(1);
+  });
+});
+
 describe("applyPatchesToMarkdown", () => {
   const existingMarkdown = [
     "## 概要",
@@ -123,7 +146,6 @@ describe("applyPatchesToMarkdown", () => {
     const result = applyPatchesToMarkdown(existingMarkdown, patches);
     expect(result).toContain("## 関連リンク");
     expect(result).toContain("- https://example.com");
-    // New section should be at the end
     const staffIdx = result.indexOf("## 担当スタッフ");
     const linksIdx = result.indexOf("## 関連リンク");
     expect(linksIdx).toBeGreaterThan(staffIdx);
@@ -167,13 +189,10 @@ describe("applyPatchesToMarkdown", () => {
       },
     ];
     const result = applyPatchesToMarkdown(mdWithCodeFence, patches);
-    // Code fence content should be preserved unchanged
     expect(result).toContain(
       "```markdown\n## 担当スタッフ\nこれはコードブロック内のヘッダーです\n```",
     );
-    // Patch should be applied to the real section, not inside the code fence
     expect(result).toContain("- New Person");
-    // The real 担当スタッフ section (last occurrence) has the patch appended
     const realSectionIdx = result.lastIndexOf("## 担当スタッフ");
     const newPersonIdx = result.indexOf("- New Person");
     expect(newPersonIdx).toBeGreaterThan(realSectionIdx);

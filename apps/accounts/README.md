@@ -28,7 +28,16 @@ separately since the plugin doesn't support it natively); PKCE S256 is required 
 registration is disabled. First-party clients (the trusted RPs above) get `skipConsent` and
 `enableEndSession` via the admin seeding flow below. Active chapter members can additionally
 self-register individually owned confidential clients through `/developers/apps`, gated by
-`app/features/developer-apps/oauth-clients.server.ts`.
+`app/features/developer-apps/oauth-clients.server.ts`. Those clients show a consent page, their
+grants survive sign-out, and each user removes them from `/settings/connected-apps`. The consent
+row is the grant: deleting it by any path, including Better Auth's own `oauth2/delete-consent`,
+deletes that user's tokens and pending codes for the app, and an administrator's "revoke sessions"
+deletes the user's developer-client consents. Only first-party clients may use the `resource`
+parameter, so developer clients' access tokens are revocable rows; a developer client's JWT access
+token, such as one issued before this rule, is refused at UserInfo and reported inactive at
+introspection. Migration 0025 deletes every developer-client token and pending code issued before
+it, keeping consent rows; affected users consent (or, with a consent row, are simply signed in
+again) at their next sign-in through the app.
 
 Chapter membership is exposed to RPs only under the dedicated
 `https://gdgs.jp/scopes/chapters` scope, which adds `https://gdgs.jp/claims/chapters` and
@@ -116,6 +125,26 @@ or redirect/post-logout URI changes:
    `IDP_CLIENT_SECRET` on the RP).
 3. `pnpm --filter @gdgjp/accounts deploy`.
 4. Sign in as an admin and submit the form at `/admin/seed-clients`.
+
+## Rotating the Google Workspace encryption key
+
+Stored Workspace refresh tokens are AES-GCM encrypted with the secret selected by the row's
+`encryptionKeyVersion` (`app/features/google-workspace/encryption.server.ts`). Version 1 is
+`GOOGLE_WORKSPACE_ENCRYPTION_KEY`. To rotate to version `n`:
+
+1. `wrangler secret put GOOGLE_WORKSPACE_ENCRYPTION_KEY_V<n>` (a base64 AES-256 key), and add it
+   to `.dev.vars.example` so generated `Env` types include it.
+2. Add a `case n:` returning that secret to `encryptionKeySecret`. Keep every older case.
+3. Bump `CURRENT_ENCRYPTION_KEY_VERSION` to `n` so new writes use the new key, then deploy.
+
+Existing rows are not re-encrypted in place. They stay on their recorded version until the row
+is written again: a reconnect, or a successful token vend, which re-encrypts stale rows. Remove an
+old secret and its `case` only after no live row still uses that version:
+
+```sql
+SELECT encryptionKeyVersion, COUNT(*) FROM googleWorkspaceConnection
+WHERE revokedAt IS NULL GROUP BY encryptionKeyVersion;
+```
 
 ## Testing
 

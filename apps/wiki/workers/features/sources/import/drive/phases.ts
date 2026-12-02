@@ -1,4 +1,4 @@
-import { GOOGLE_DRIVE_REAUTH_MESSAGE } from "../../../../../app/features/google/drive.server";
+import { GOOGLE_DRIVE_REAUTH_MESSAGE } from "../../../../../app/features/google/drive-oauth.server";
 import type { CurrentSourceImport, SourceImportTickContext } from "../run";
 import type { ImportKindDriver } from "../tick";
 import { stepAssets } from "./steps/assets";
@@ -9,7 +9,6 @@ import { stepListing } from "./steps/listing";
 import { stepMetadata } from "./steps/metadata";
 import { stepRewrite } from "./steps/rewrite";
 
-// Shared helpers / descriptors used by `phases.test.ts` and other Drive-import callers.
 export {
   MAX_SHEET_PDF_ATTEMPTS,
   type SpreadsheetMetadata,

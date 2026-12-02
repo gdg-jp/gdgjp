@@ -1,8 +1,8 @@
 import type { ActionFunctionArgs } from "react-router";
 import { agentUnauthorized, resolveAgentWorkspace } from "~/features/agent-api/workspace.server";
+import { developerAppWriteRefused, writesAllowed } from "~/features/agent-api/write-access.server";
 import { appendLogEntry } from "~/features/pages/wiki-catalog.server";
 
-/** POST /api/agent/log — atomic append of a query log entry. */
 export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== "POST") {
     return Response.json({ error: "method_not_allowed" }, { status: 405 });
@@ -11,6 +11,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const { env } = context.cloudflare;
   const resolved = await resolveAgentWorkspace(request, env);
   if (!resolved) return agentUnauthorized();
+  if (!writesAllowed(resolved.identity.client)) return developerAppWriteRefused();
 
   if (resolved.chapterIds.length === 0) {
     return Response.json({ error: "no_chapter_membership" }, { status: 403 });

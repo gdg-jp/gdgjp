@@ -1,6 +1,7 @@
 import { Button } from "@gdgjp/design-system";
 import { Popover, PopoverContent, PopoverTrigger } from "@gdgjp/design-system";
 
+import { useDebouncedCallback } from "@gdgjp/gdg-lib/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFetcher } from "react-router";
@@ -35,7 +36,6 @@ interface WikiRightSidebarProps {
   tocItems: TocItem[];
   author: Author | null;
   editor: Editor | null;
-  /** `agent` pages have no human author or editor: the agent is named instead of "—". */
   origin?: string;
   updatedAt: Date | string | number | null;
   lang: "ja" | "en";
@@ -93,23 +93,25 @@ export default function WikiRightSidebar({
     return () => observer.disconnect();
   }, [tocItems]);
 
-  useEffect(() => {
-    if (!authorPickerOpen) return;
-    const timer = window.setTimeout(() => {
-      const params = new URLSearchParams({ pageId, authorOnly: "1", q: authorQuery });
-      candidatesFetcher.load(`/api/share-candidates?${params}`);
-    }, 160);
-    return () => window.clearTimeout(timer);
-  }, [authorPickerOpen, authorQuery, candidatesFetcher, pageId]);
+  const loadAuthorCandidates = useDebouncedCallback((query: string) => {
+    const params = new URLSearchParams({ pageId, authorOnly: "1", q: query });
+    candidatesFetcher.load(`/api/share-candidates?${params}`);
+  }, 160);
 
-  useEffect(() => {
-    if (!authorPickerOpen) return;
-    window.requestAnimationFrame(() => searchInputRef.current?.focus());
-  }, [authorPickerOpen]);
+  function changeAuthorPickerOpen(next: boolean) {
+    setAuthorPickerOpen(next);
+    if (next) loadAuthorCandidates.run(authorQuery);
+    else loadAuthorCandidates.cancel();
+  }
+
+  function changeAuthorQuery(query: string) {
+    setAuthorQuery(query);
+    loadAuthorCandidates.run(query);
+  }
 
   function selectAuthor(user: UserCandidate) {
     authorFetcher.submit({ intent: "changeAuthor", authorId: user.id }, { method: "post" });
-    setAuthorPickerOpen(false);
+    changeAuthorPickerOpen(false);
     setAuthorQuery("");
   }
 
@@ -133,7 +135,6 @@ export default function WikiRightSidebar({
 
   return (
     <aside className="sticky top-14 w-56 flex-shrink-0 self-start overflow-y-auto px-4 py-8">
-      {/* Table of Contents */}
       {tocItems.length > 0 && (
         <div className="mb-6">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -162,15 +163,13 @@ export default function WikiRightSidebar({
         </div>
       )}
 
-      {/* Metadata */}
       <div className="space-y-4">
-        {/* Author */}
         <div>
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
             {t("wiki.author")}
           </p>
           {isAdmin ? (
-            <Popover open={authorPickerOpen} onOpenChange={setAuthorPickerOpen}>
+            <Popover open={authorPickerOpen} onOpenChange={changeAuthorPickerOpen}>
               <PopoverTrigger asChild>
                 <button
                   type="button"
@@ -180,7 +179,14 @@ export default function WikiRightSidebar({
                   {authorIdentity}
                 </button>
               </PopoverTrigger>
-              <PopoverContent className="w-72 p-2" align="start">
+              <PopoverContent
+                className="w-72 p-2"
+                align="start"
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault();
+                  searchInputRef.current?.focus();
+                }}
+              >
                 <label className="sr-only" htmlFor={listboxId}>
                   {t("wiki.author_search_placeholder")}
                 </label>
@@ -188,7 +194,7 @@ export default function WikiRightSidebar({
                   ref={searchInputRef}
                   id={listboxId}
                   value={authorQuery}
-                  onChange={(event) => setAuthorQuery(event.target.value)}
+                  onChange={(event) => changeAuthorQuery(event.target.value)}
                   role="combobox"
                   aria-autocomplete="list"
                   aria-expanded="true"
@@ -256,7 +262,6 @@ export default function WikiRightSidebar({
           )}
         </div>
 
-        {/* Last edited */}
         {updatedAt && (
           <div>
             <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -269,7 +274,6 @@ export default function WikiRightSidebar({
           </div>
         )}
 
-        {/* Translation status */}
         {translationStatus === "ai" && (
           <span className="inline-flex items-center rounded-full bg-[var(--gdg-warning-surface)] px-2 py-0.5 text-xs font-medium text-warning">
             {t("wiki.auto_translated")}
@@ -277,7 +281,6 @@ export default function WikiRightSidebar({
         )}
         {lang === "en" && translationStatusEn !== "human" && <TranslateNowButton />}
 
-        {/* Sources (URLs, PDFs, and image attachments) */}
         {((sources && sources.length > 0) || (attachments && attachments.length > 0)) && (
           <div id="page-sources">
             <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -378,7 +381,6 @@ export default function WikiRightSidebar({
   );
 }
 
-/** Queue a high-priority translate job for this page (editor role, checked on the server). */
 function TranslateNowButton() {
   const { t } = useTranslation();
   const fetcher = useFetcher<{ ok?: boolean; translateQueued?: boolean }>();

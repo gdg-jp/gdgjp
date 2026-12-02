@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { reducedMotion } from "../feedback";
 import type { CutInLevel } from "../staging";
 import { PachiText } from "./PachiText";
@@ -7,18 +7,11 @@ export type Prompt = {
   kind: "renda" | "push";
   level: CutInLevel;
   key: number;
-  /** Push only: the press happens by itself after this long. */
   timeout?: number;
 };
 
 const RING = 2 * Math.PI * 76;
 
-/**
- * The chance button, fixed at the bottom within thumb reach. 連打 asks for
- * rapid taps that fill a gauge and change nothing; 押せ asks for one press
- * that sends the wheel on into the prize. The result was decided before
- * either shows up.
- */
 export function ChancePrompt({
   prompt,
   gauge,
@@ -26,33 +19,34 @@ export function ChancePrompt({
   onPress,
 }: {
   prompt: Prompt;
-  /** 0–1, renda only. */
   gauge: number;
   taps: number;
   onPress: () => void;
 }) {
-  const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const ripple = useRef<HTMLSpanElement>(null);
   const countdown = useRef<SVGCircleElement>(null);
 
-  useEffect(() => {
-    if (!prompt.key) return;
-    button.current?.focus({ preventScroll: true });
-    if (reducedMotion()) return;
-    root.current?.animate(
-      [
-        { opacity: 0, transform: "translateY(48px) scale(0.7)" },
-        { opacity: 1, transform: "none" },
-      ],
-      { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.3, 1.3)" },
-    );
-    if (prompt.timeout)
-      countdown.current?.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: RING }], {
-        duration: prompt.timeout,
-        fill: "forwards",
-      });
-  }, [prompt.key, prompt.timeout]);
+  const root = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element || !prompt.key) return;
+      button.current?.focus({ preventScroll: true });
+      if (reducedMotion()) return;
+      element.animate(
+        [
+          { opacity: 0, transform: "translateY(48px) scale(0.7)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.3, 1.3)" },
+      );
+      if (prompt.timeout)
+        countdown.current?.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: RING }], {
+          duration: prompt.timeout,
+          fill: "forwards",
+        });
+    },
+    [prompt.key, prompt.timeout],
+  );
 
   const press = () => {
     onPress();

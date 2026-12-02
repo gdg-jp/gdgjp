@@ -7,33 +7,10 @@ import {
   type SynthesizePayload,
   type SynthesizeRequest,
 } from "./shared";
+import { mergeSynthesizePayload } from "./synthesize-payload.server";
 
 type Db = ReturnType<typeof getDb>;
 
-function parsePayload(raw: string): SynthesizePayload {
-  try {
-    const value = JSON.parse(raw) as Partial<SynthesizePayload>;
-    return {
-      sourceIds: Array.isArray(value.sourceIds) ? value.sourceIds : [],
-      documentIds: Array.isArray(value.documentIds) ? value.documentIds : [],
-      requests: Array.isArray(value.requests) ? value.requests : [],
-    };
-  } catch {
-    return { sourceIds: [], documentIds: [], requests: [] };
-  }
-}
-
-const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a, ...b])];
-
-/**
- * Queue (or merge into) the space's synthesize job.
- *
- * One queued synthesize per space (partial unique index): new documents and requests merge
- * into it, because the runner integrates a whole space from one clone. A new job may not
- * start within an hour of the last finished one — hourly Discord refreshes would otherwise
- * schedule ~24 runs a day against a personal subscription quota. `manual` ("integrate now")
- * lifts that wait and raises the priority.
- */
 export async function enqueueSynthesize(
   db: Db,
   input: {
@@ -71,7 +48,7 @@ export async function enqueueSynthesize(
     requests: [...(input.requests ?? [])],
   };
   const id = crypto.randomUUID();
-  const inserted = await db
+  const queued = await db
     .insert(schema.agentJobs)
     .values({
       id,
@@ -82,43 +59,20 @@ export async function enqueueSynthesize(
       payload: JSON.stringify(payload),
       runAfter,
     })
-    .onConflictDoNothing()
+    .onConflictDoUpdate({
+      target: [schema.agentJobs.spaceId, schema.agentJobs.type],
+      targetWhere: sql`status = 'queued' AND type IN ('synthesize', 'consolidate')`,
+      set: {
+        payload: mergeSynthesizePayload(sql`${schema.agentJobs.payload}`, sql`excluded.payload`),
+        ...(input.manual ? { priority: JOB_PRIORITY.manual, runAfter: now } : {}),
+      },
+    })
     .returning({ id: schema.agentJobs.id })
     .get();
-  if (inserted) return { jobId: inserted.id, merged: false };
-
-  const queued = await db
-    .select()
-    .from(schema.agentJobs)
-    .where(
-      and(
-        eq(schema.agentJobs.spaceId, input.spaceId),
-        eq(schema.agentJobs.type, "synthesize"),
-        eq(schema.agentJobs.status, "queued"),
-      ),
-    )
-    .get();
-  if (!queued) {
-    // The queued job was leased between the insert and this read; try once more.
-    return enqueueSynthesize(db, { ...input, now });
-  }
-  const merged = parsePayload(queued.payload);
-  const next: SynthesizePayload = {
-    sourceIds: union(merged.sourceIds, payload.sourceIds),
-    documentIds: union(merged.documentIds, payload.documentIds),
-    requests: [...(merged.requests ?? []), ...(payload.requests ?? [])],
-  };
-  await db
-    .update(schema.agentJobs)
-    .set({
-      payload: JSON.stringify(next),
-      ...(input.manual ? { priority: JOB_PRIORITY.manual, runAfter: now } : {}),
-    })
-    .where(and(eq(schema.agentJobs.id, queued.id), eq(schema.agentJobs.status, "queued")));
-  return { jobId: queued.id, merged: true };
+  if (!queued) throw new Error("Synthesize upsert returned no job");
+  return { jobId: queued.id, merged: queued.id !== id };
 }
 
-/** Documents of a source the runner has not integrated yet (new or changed content). */
 export function pendingDocumentsCondition() {
   return and(
     eq(schema.sourceDocuments.status, "ready"),
@@ -129,7 +83,6 @@ export function pendingDocumentsCondition() {
   );
 }
 
-/** After an import completes: queue synthesis of whatever it left unintegrated. */
 export async function enqueueSynthesizeForSource(
   db: Db,
   sourceId: string,
@@ -155,10 +108,6 @@ export async function enqueueSynthesizeForSource(
   });
 }
 
-/**
- * Hourly safety net: any space with unintegrated documents and no queued / leased job gets
- * one, so a dropped hook never leaves material unintegrated.
- */
 export async function enqueuePendingSynthesis(db: Db): Promise<number> {
   const bySpace = await pendingDocumentsBySpace(db);
   let enqueued = 0;
@@ -185,7 +134,6 @@ export async function enqueuePendingSynthesis(db: Db): Promise<number> {
   return enqueued;
 }
 
-/** Unintegrated documents of non-archived sources, grouped by space (one space, if given). */
 async function pendingDocumentsBySpace(
   db: Db,
   spaceId?: string,
@@ -217,11 +165,6 @@ async function pendingDocumentsBySpace(
   return bySpace;
 }
 
-/**
- * "Integrate now": queue (or raise) the space's synthesize job with every document not
- * integrated yet. Without them the job would run on an empty list and "succeed" at once —
- * which also restarted the hourly wait — after a failed or needs_review run.
- */
 export async function integrateNow(db: Db, spaceId: string, now?: Date) {
   const pending = (await pendingDocumentsBySpace(db, spaceId)).get(spaceId);
   return enqueueSynthesize(db, {
@@ -233,7 +176,6 @@ export async function integrateNow(db: Db, spaceId: string, now?: Date) {
   });
 }
 
-/** Nightly: one consolidate job per space that has agent pages (none if one is queued). */
 export async function enqueueConsolidation(db: Db): Promise<number> {
   const spaces = await db
     .selectDistinct({ spaceId: schema.pages.spaceId })

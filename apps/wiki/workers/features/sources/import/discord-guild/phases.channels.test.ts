@@ -51,7 +51,6 @@ describe("Discord server import", () => {
   it("skips a channel the bot cannot read and imports the rest", async () => {
     const sql = memorySql();
     const ctx = context(sql);
-    // Creates the guild tables; no channels yet.
     await discordGuildImportDriver.step("channels", ctx, current);
     sql.exec(
       "INSERT INTO guild_channels (idx, channel_id, name, category_name) VALUES (0, 'private', 'staff-only', NULL), (1, 'general', 'general', NULL)",

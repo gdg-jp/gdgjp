@@ -100,7 +100,6 @@ describe("Discord incremental listing", () => {
     expect(await stepListing(context(sql), current("100"))).toEqual({ phaseComplete: true });
 
     expect(listChannelMessages.mock.calls[0]?.[2]).toMatchObject({ after: "100" });
-    // Monday 2026-09-07 00:00 JST, minus one millisecond, as a snowflake.
     const after = BigInt(listChannelMessages.mock.calls[1]?.[2]?.after as string);
     expect(Number((after >> 22n) + 1420070400000n)).toBe(Date.parse("2026-09-06T15:00:00Z") - 1);
     expect(
@@ -123,4 +122,45 @@ describe("Discord incremental listing", () => {
       sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM week_messages").one(),
     ).toEqual({ count: 0 });
   });
+});
+
+describe("Discord listing cursors", () => {
+  const page = Array.from({ length: 100 }, (_, index) =>
+    message(String(1001 + index), new Date(Date.UTC(2026, 8, 1, 0, index)).toISOString()),
+  );
+  const orders = [
+    { order: "ascending", messages: page },
+    { order: "descending", messages: [...page].reverse() },
+  ];
+
+  it.each(orders)("advances `after` to the newest snowflake of a $order page", async (fixture) => {
+    listChannelMessages.mockResolvedValueOnce(fixture.messages).mockResolvedValue([]);
+    await stepListing(context(memorySql()), current("1000"));
+    expect(listChannelMessages.mock.calls[1]?.[2]).toMatchObject({ after: "1100" });
+  });
+
+  it.each(orders)("advances `before` to the oldest snowflake of a $order page", async (fixture) => {
+    listChannelMessages.mockResolvedValueOnce(fixture.messages).mockResolvedValue([]);
+    await stepListing(context(memorySql()), current(null));
+    expect(listChannelMessages.mock.calls[1]?.[2]).toMatchObject({ before: "1001" });
+  });
+
+  it.each(orders)(
+    "resumes the open-document re-fetch after the newest snowflake of a $order page",
+    async (fixture) => {
+      sqlite
+        .prepare(
+          `INSERT INTO source_documents
+            (id, source_id, path, title, r2_key, content_hash, captured_at, cursor)
+           VALUES ('open', ?, '2026-09-07.md', 'Weeks', 'raw/open', 'hash', unixepoch(), '100')`,
+        )
+        .run(SOURCE_ID);
+      listChannelMessages
+        .mockResolvedValueOnce([message("200", "2026-10-20T03:00:00.000Z")])
+        .mockResolvedValueOnce(fixture.messages)
+        .mockResolvedValue([]);
+      await stepListing(context(memorySql()), current("100"));
+      expect(listChannelMessages.mock.calls[2]?.[2]).toMatchObject({ after: "1100" });
+    },
+  );
 });

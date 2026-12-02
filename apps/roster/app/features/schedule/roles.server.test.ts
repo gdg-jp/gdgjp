@@ -59,7 +59,6 @@ async function makeDb() {
   return db;
 }
 
-/** One slot + track on `sheetId`, so demands/assignments can reference them. */
 async function addSlotAndTrack(db: D1Database, sheetId: string) {
   await db
     .prepare(
@@ -184,7 +183,6 @@ describe("event-owned roles", () => {
       cloak.id,
       ta.id,
     ]);
-    // "guide" is the fixture's legacy event_roles row, mirrored onto the default sheet by 0008.
     expect(await listEventRoleIds(db, "evt")).toEqual(["guide", cloak.id, ta.id].sort());
     expect(await listEventRoleIds(db, "evt", "sheet:other")).toEqual(["guide"]);
   });
@@ -245,6 +243,10 @@ describe("deleteEventRole", () => {
     await addApplicant(db, "app-1", demanded.id);
     await addApplicant(db, "app-2", assigned.id);
     await addAssignment(db, "sheet:other", "app-2", assigned.id);
+    await db
+      .prepare("INSERT INTO event_roles (event_id, role_id) VALUES ('evt', ?)")
+      .bind(demanded.id)
+      .run();
 
     expect(await deleteEventRole(db, "evt", demanded.id)).toBe("in-use");
     expect(await deleteEventRole(db, "evt", assigned.id)).toBe("in-use");
@@ -255,6 +257,7 @@ describe("deleteEventRole", () => {
     }
     expect(await count(db, "demands WHERE role_id = ?", demanded.id)).toBe(1);
     expect(await count(db, "assignments WHERE role_id = ?", assigned.id)).toBe(1);
+    expect(await count(db, "event_roles WHERE role_id = ?", demanded.id)).toBe(1);
   });
 
   it("deletes an unused role with its zero demands, skills, selections, and archived-sheet rows", async () => {

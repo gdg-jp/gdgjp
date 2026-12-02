@@ -5,7 +5,6 @@ import type { CurrentSourceImport, SourceImportTickContext } from "../run";
 export const CHAT_PAGE_SIZE = 100;
 export const CHAT_TIMEOUT_MS = 30_000;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-/** Unconfigured senders flushed to D1 per subrequest batch. */
 export const SENDERS_FLUSH_BATCH_SIZE = 20;
 
 export type ChatImportPhase =
@@ -33,9 +32,7 @@ export function log(
 }
 
 export function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
-  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+  return fetch(url, { ...init, signal: AbortSignal.timeout(CHAT_TIMEOUT_MS) });
 }
 
 export function spaceNameOf(source: typeof schema.sources.$inferSelect): string {
@@ -74,9 +71,6 @@ export function indexMessage(sql: SqlStorage, message: ChatMessage, fallbackName
         message.sender.name,
       );
     }
-    // Kept unpruned on purpose: stepSenders reads with LIMIT MAX_SENDER_SAMPLES, so
-    // trimming here would cost a subquery per message to bound a table that is already
-    // smaller than week_messages and wiped with it at the start of every run.
     const sampleText = (message.text ?? message.argumentText ?? "").trim();
     if (sampleText) {
       sql.exec(

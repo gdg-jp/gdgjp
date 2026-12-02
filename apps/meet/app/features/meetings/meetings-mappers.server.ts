@@ -58,6 +58,7 @@ export type MeetingInviteeRow = {
   user_id: string | null;
   role: InviteeRole;
   source_kinds: string;
+  google_user?: string | null;
 };
 
 export type InsertInviteSourceItem = {
@@ -102,9 +103,7 @@ function parseSourceKinds(raw: string): InviteeSourceKind[] {
     if (Array.isArray(parsed)) {
       return parsed.filter((item): item is InviteeSourceKind => typeof item === "string");
     }
-  } catch {
-    // 壊れた JSON があっても安全側（空配列）へ倒す。
-  }
+  } catch {}
   return [];
 }
 
@@ -117,6 +116,7 @@ export function mapInviteeRow(row: MeetingInviteeRow): MeetingInviteeRecord {
     userId: row.user_id,
     role: row.role,
     sourceKinds: parseSourceKinds(row.source_kinds),
+    googleUser: row.google_user ?? null,
   };
 }
 
@@ -132,7 +132,6 @@ export function mapInviteSourceRow(row: MeetingInviteSourceRow): MeetingInviteSo
   };
 }
 
-/** `meeting_invite_sources` への INSERT ステートメント一覧を生成する。 */
 export function buildInsertInviteSourceStatements(
   db: D1Database,
   meetingId: string,
@@ -158,7 +157,6 @@ export function buildInsertInviteSourceStatements(
   );
 }
 
-/** `meeting_invitees` への INSERT ステートメント一覧を生成する。 */
 export function buildInsertInviteeStatements(
   db: D1Database,
   meetingId: string,

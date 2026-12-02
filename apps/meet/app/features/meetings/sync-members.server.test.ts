@@ -16,6 +16,7 @@ function createFakeSyncDb(
 ) {
   let currentMeeting = meeting ? { ...meeting } : null;
   let currentConnection = connection ? { ...connection } : null;
+  const inviteeState = invitees.map((inv) => ({ ...inv, googleUser: inv.googleUser ?? null }));
 
   const db = {
     prepare(sql: string) {
@@ -62,7 +63,7 @@ function createFakeSyncDb(
         async all<T>() {
           if (sql.includes("FROM meeting_invitees")) {
             return {
-              results: invitees.map((inv) => ({
+              results: inviteeState.map((inv) => ({
                 meeting_id: inv.meetingId,
                 email_normalized: inv.emailNormalized,
                 email: inv.email,
@@ -70,12 +71,26 @@ function createFakeSyncDb(
                 user_id: inv.userId,
                 role: inv.role,
                 source_kinds: JSON.stringify(inv.sourceKinds),
+                google_user: inv.googleUser,
               })) as T[],
             };
           }
           throw new Error(`未対応の all(): ${sql}`);
         },
         async run() {
+          if (sql.includes("UPDATE meeting_invitees SET google_user = ?")) {
+            const [googleUser, meetingId, emailNormalized] = args as [
+              string | null,
+              string,
+              string,
+            ];
+            for (const inv of inviteeState) {
+              if (inv.meetingId === meetingId && inv.emailNormalized === emailNormalized) {
+                inv.googleUser = googleUser;
+              }
+            }
+            return { success: true, meta: {} };
+          }
           if (sql.includes("SET last_error = ?")) {
             const [lastError, updatedAt] = args as [string | null, string];
             if (currentMeeting) {
@@ -100,12 +115,16 @@ function createFakeSyncDb(
       };
       return stmt;
     },
+    async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
+      return Promise.all(stmts.map((s) => s.run()));
+    },
   };
 
   return {
     db: db as unknown as D1Database,
     getMeeting: () => currentMeeting,
     getConnection: () => currentConnection,
+    getInvitees: () => inviteeState,
   };
 }
 
@@ -200,7 +219,6 @@ describe("syncMeetingMembers", () => {
   it("2 回連続で実行したとき、2 回目は members.create / members.delete を一切呼ばない（冪等性）", async () => {
     const { env } = await createEnvFixture(ACTIVE_MEETING, INVITEES);
 
-    // インメモリの Meet スペースメンバー一覧を模倣する。
     let remoteMembers: Array<{ name: string; email: string; role?: string }> = [
       { name: "spaces/sync-1/members/host", email: HOST_EMAIL, role: "COHOST" },
     ];
@@ -220,7 +238,6 @@ describe("syncMeetingMembers", () => {
       if (url === "https://meet.googleapis.com/v2/spaces/sync-1/members" && method === "POST") {
         createdCalls += 1;
         const body = JSON.parse(String(init?.body)) as { email: string; role?: string };
-        // Gmail のドット表記揺れを含めて Meet 側が返すケースも検証する。
         const storedEmail =
           body.email === "m.e.m.b.e.r@gmail.com" ? "member@gmail.com" : body.email;
         const created = {
@@ -243,7 +260,6 @@ describe("syncMeetingMembers", () => {
       throw new Error(`想定外の fetch: ${method} ${url}`);
     }) as unknown as typeof fetch;
 
-    // 1 回目: cohost（COHOST）と participant（role 省略）が作成され、ホスト自身は触られない。
     await syncMeetingMembers(env, "mtg-1", { fetchFn: fetchMock });
     expect(createdCalls).toBe(2);
     expect(deletedCalls).toBe(0);
@@ -253,7 +269,6 @@ describe("syncMeetingMembers", () => {
       { name: "spaces/sync-1/members/m-2", email: "member@gmail.com" },
     ]);
 
-    // 2 回目: 差分ゼロのため create / delete ともに 0 回。
     createdCalls = 0;
     deletedCalls = 0;
     await syncMeetingMembers(env, "mtg-1", { fetchFn: fetchMock });
@@ -274,11 +289,8 @@ describe("syncMeetingMembers", () => {
       if (url === "https://meet.googleapis.com/v2/spaces/sync-1/members" && method === "GET") {
         return Response.json({
           members: [
-            // cohost だが Meet 側では participant（role なし）→ delete→create 対象
             { name: "spaces/sync-1/members/old-cohost", email: "cohost@example.com" },
-            // 既に一致 → 無操作
             { name: "spaces/sync-1/members/keep-member", email: "member@gmail.com" },
-            // 招待外 → delete 対象
             { name: "spaces/sync-1/members/stale-user", email: "removed@example.com" },
           ],
         });
@@ -324,7 +336,6 @@ describe("syncMeetingMembers", () => {
               email: "cohost@example.com",
               role: "COHOST",
             },
-            // participant へ降格された元 cohost → delete → create(role 省略)
             { name: "spaces/sync-1/members/demoted", email: "member@gmail.com", role: "COHOST" },
           ],
         });
@@ -403,7 +414,6 @@ describe("syncMeetingMembers", () => {
 
     expect(created).toEqual(["m.e.m.b.e.r@gmail.com"]);
     expect(getMeeting()?.lastError).toContain("400");
-    // プライバシー保護のため last_error にメールアドレスを漏らさないこと
     expect(getMeeting()?.lastError).not.toContain("cohost@example.com");
   });
 
@@ -413,5 +423,43 @@ describe("syncMeetingMembers", () => {
 
     await syncMeetingMembers(env, "mtg-1", { fetchFn: fetchMock });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("メンバー name 末尾が全桁数字なら users/<id>、hex ハッシュなら null を meeting_invitees.google_user へ保存する", async () => {
+    const { env, getInvitees } = await createEnvFixture(ACTIVE_MEETING, INVITEES);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "https://oauth2.googleapis.com/token") {
+        return Response.json({ access_token: "ya29.sync-token", expires_in: 3600 });
+      }
+      if (url === "https://meet.googleapis.com/v2/spaces/sync-1/members" && method === "GET") {
+        return Response.json({
+          members: [
+            {
+              name: "spaces/sync-1/members/110222333444",
+              email: "cohost@example.com",
+              role: "COHOST",
+            },
+          ],
+        });
+      }
+      if (url === "https://meet.googleapis.com/v2/spaces/sync-1/members" && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as { email: string };
+        return Response.json({
+          name: "spaces/sync-1/members/9f86d081884c7d659a2feaa0c55ad015",
+          email: body.email,
+        });
+      }
+      throw new Error(`想定外の fetch: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+
+    await syncMeetingMembers(env, "mtg-1", { fetchFn: fetchMock });
+
+    expect(getInvitees().map((inv) => [inv.emailNormalized, inv.googleUser])).toEqual([
+      ["cohost@example.com", "users/110222333444"],
+      ["member@gmail.com", null],
+    ]);
   });
 });

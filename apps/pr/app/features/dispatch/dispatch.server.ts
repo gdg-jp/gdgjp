@@ -1,62 +1,71 @@
 import type { PrActor } from "@gdgjp/gdg-lib";
-import { latestBrief } from "~/features/briefs/brief.repository.server";
 import type { CampaignAccess } from "~/features/campaigns/access.server";
 import type { Campaign } from "~/features/campaigns/campaign";
+import { getCampaignById } from "~/features/campaigns/campaign.repository.server";
 import { pageApprovalBlockers } from "~/features/connpass/page.server";
-import type { Draft } from "~/features/drafts/draft";
-import { latestVersion } from "~/features/drafts/draft.repository.server";
-import { actorOf, callRpc, snsService } from "~/features/integrations/bindings.server";
-import { ensureShortlink } from "~/features/links/create.server";
-import { withShortlink } from "~/features/links/slug";
+import { type Draft, approvedForSending } from "~/features/drafts/draft";
+import { getDraft, getVersion } from "~/features/drafts/draft.repository.server";
+import { STALE_VERSION } from "~/features/drafts/review.server";
+import { actorOf, callRpc, parseActor, snsService } from "~/features/integrations/bindings.server";
+import { NO_CONTENT, approvedVersionText, fallbackUrl } from "~/features/links/create.server";
+import type { ApprovedLinkVersion } from "~/features/links/link";
 import { listingApprovalBlockers } from "~/features/listings/listing.server";
 import type { ScheduleItem } from "~/features/schedule/item";
 import { getItem, transitionItem } from "~/features/schedule/item.repository.server";
-import { type DeliverablePost, approvalBlockers, deliverablePost, isoAt } from "./content";
+import { approvalBlockers, deliverablePost, isoAt } from "./content";
 import { logDispatch } from "./log.server";
 import { canApproveTarget, isDispatchKind, rollupItemStatus, targetAccountKind } from "./target";
-import { ensureTargets, getTarget, listTargets, moveTarget } from "./target.repository.server";
+import {
+  type ApprovedVersion,
+  approveTargetVersion,
+  claimApprovedTarget,
+  ensureTargets,
+  getTarget,
+  listTargets,
+  moveTarget,
+  unclaimedPostTargets,
+} from "./target.repository.server";
 
 export type DispatchResult = { ok: true; message: string } | { ok: false; error: string };
 
-async function deliverable(env: Env, draft: Draft) {
-  const version = await latestVersion(env.DB, draft.id);
-  return deliverablePost(version?.content ?? null);
-}
-
-const fallbackUrl = async (env: Env, campaignId: number) =>
-  (await latestBrief(env.DB, campaignId))?.brief.event.connpassUrl ?? null;
-
-/**
- * Before a draft is approved: refuse an OGP post without its image, and create the short
- * link now (as the approver) so a tinyurl failure stops the approval instead of the post.
- */
-export async function prepareDraftApproval(
+export async function draftApprovalBlockers(
   env: Env,
   access: CampaignAccess,
   draft: Draft,
-): Promise<{ ok: true } | { ok: false; errors: string[] }> {
+  version: number,
+): Promise<string[]> {
+  if (version !== draft.currentVersion) return [STALE_VERSION];
   const connpass = [
     ...pageApprovalBlockers(access, draft),
     ...(await listingApprovalBlockers(env, access, draft)),
   ];
-  if (connpass.length) return { ok: false, errors: connpass };
-  if (!draft.scheduleItemId) return { ok: true };
-  const post = await deliverable(env, draft);
-  const fallback = await fallbackUrl(env, access.campaign.id);
-  const blockers = approvalBlockers(post, fallback, draft.dispatchMediaUrl);
-  if (blockers.length) return { ok: false, errors: blockers };
-  const item = await getItem(env.DB, access.campaign.id, draft.scheduleItemId);
-  if (post && item && post.text.includes("{{shortlink}}")) {
-    const link = await ensureShortlink(env, actorOf(access), access.campaign, item, post, fallback);
-    if (!link.ok) return { ok: false, errors: [link.error] };
-  }
-  return { ok: true };
+  if (connpass.length || !draft.scheduleItemId) return connpass;
+  const saved = await getVersion(env.DB, draft.id, version);
+  return approvalBlockers(deliverablePost(saved?.content ?? null), {
+    fallbackUrl: await fallbackUrl(env.DB, access.campaign.id),
+    mediaUrl: saved?.mediaUrl ?? null,
+    tinyurlActive: access.campaign.tinyurlCampaignId !== null,
+  });
 }
 
-/** After approval: one dispatch target per X account, each waiting for its chapter's approval. */
-export async function afterDraftApproval(env: Env, campaign: Campaign, draft: Draft) {
-  if (!draft.scheduleItemId || !isDispatchKind(draft.kind)) return;
-  await ensureTargets(env.DB, campaign.id, draft.scheduleItemId, targetAccountKind(draft.kind));
+export async function afterDraftApproval(
+  env: Env,
+  access: CampaignAccess,
+  draft: Draft,
+  approved: ApprovedLinkVersion,
+): Promise<string | null> {
+  if (!draft.scheduleItemId) return null;
+  if (isDispatchKind(draft.kind))
+    await ensureTargets(
+      env.DB,
+      access.campaign.id,
+      draft.scheduleItemId,
+      targetAccountKind(draft.kind),
+    );
+  const item = await getItem(env.DB, access.campaign.id, draft.scheduleItemId);
+  if (!item) return null;
+  const text = await approvedVersionText(env, actorOf(access), access.campaign, item, approved);
+  return text.ok || text.error === NO_CONTENT ? null : text.error;
 }
 
 export async function rollup(env: Env, itemId: number) {
@@ -70,18 +79,13 @@ export async function rollup(env: Env, itemId: number) {
     );
 }
 
-/**
- * The account's chapter approves its target, and the post is scheduled on sns as that person.
- * Pressing twice, or two people at once, schedules one post: pending → approved and
- * approved → dispatching are both compare-and-set.
- */
 export async function approveTarget(
   env: Env,
   access: CampaignAccess,
   draft: Draft,
   targetId: number,
+  version: number,
 ): Promise<DispatchResult> {
-  if (draft.status !== "approved") return { ok: false, error: "下書きを先に承認してください" };
   const target = await getTarget(env.DB, targetId);
   if (!target || target.scheduleItemId !== draft.scheduleItemId)
     return { ok: false, error: "配信先が見つかりません" };
@@ -96,43 +100,102 @@ export async function approveTarget(
       error: `${target.account.label} はそのチャプターのメンバーだけが承認できます`,
     };
   const actor = actorOf(access);
-  const approved = await moveTarget(env.DB, target.id, ["pending", "failed"], "approved", {
-    approvedBy: access.user.id,
+  const at = { targetId: target.id, draftId: draft.id, version };
+  const approved = await approveTargetVersion(env.DB, at, {
+    userId: access.user.id,
     actorSnapshot: JSON.stringify(actor),
-    error: null,
   });
-  if (!approved) return { ok: true, message: "この配信先はもう処理されています" };
-  // A mail goes out at its time (Tips 10), never on approval: the minute cron sends it.
+  if (!approved) return refusal(env, access, draft.id, at);
   if (draft.kind === "connpass_mail")
     return {
       ok: true,
-      message: `${target.account.label} への送信を承認しました。予定の時刻に送ります`,
+      message: `${target.account.label} への送信を版 ${version} で承認しました。予定の時刻に送ります`,
     };
-  return dispatchTarget(env, access.campaign, draft, target.id, actor);
+  return dispatchTarget(env, access.campaign, at, actor);
+}
+
+async function refusal(
+  env: Env,
+  access: CampaignAccess,
+  draftId: number,
+  at: ApprovedVersion,
+): Promise<DispatchResult> {
+  const now = await getDraft(env.DB, access.campaign.id, draftId);
+  if (!now || now.currentVersion !== at.version) return { ok: false, error: STALE_VERSION };
+  if (!approvedForSending(now)) return { ok: false, error: "下書きを先に承認してください" };
+  return { ok: true, message: "この配信先はもう処理されています" };
 }
 
 async function dispatchTarget(
   env: Env,
   campaign: Campaign,
-  draft: Draft,
-  targetId: number,
+  at: ApprovedVersion,
   actor: PrActor,
 ): Promise<DispatchResult> {
-  if (!(await moveTarget(env.DB, targetId, ["approved"], "dispatching")))
-    return { ok: true, message: "この配信先はもう配信中です" };
+  const claimed = await claimApprovedTarget(env.DB, at);
+  if (!claimed) {
+    const now = await getDraft(env.DB, campaign.id, at.draftId);
+    return now?.currentVersion === at.version && approvedForSending(now)
+      ? { ok: true, message: "この配信先はもう配信中です" }
+      : { ok: false, error: STALE_VERSION };
+  }
+  return sendClaimedPost(env, campaign, at.targetId, claimed, actor);
+}
+
+export async function sendApprovedPosts(env: Env): Promise<{ sent: number; failed: number }> {
+  let sent = 0;
+  let failed = 0;
+  for (const target of await unclaimedPostTargets(env.DB)) {
+    const claimed = await claimApprovedTarget(env.DB, target.at);
+    if (!claimed) continue;
+    const campaign = await getCampaignById(env.DB, target.account.campaignId);
+    const actor = parseActor(target.actorSnapshot);
+    const result =
+      campaign && actor
+        ? await sendClaimedPost(env, campaign, target.id, claimed, actor)
+        : await withoutActor(env, target.account.campaignId, target.scheduleItemId, target.id);
+    if (result.ok) sent++;
+    else failed++;
+  }
+  return { sent, failed };
+}
+
+async function withoutActor(env: Env, campaignId: number, itemId: number, targetId: number) {
+  await logDispatch(env.DB, {
+    campaignId,
+    itemId,
+    action: "sns_create",
+    ok: false,
+    detail: "no_actor",
+  });
+  return failClaimed(env, targetId, itemId, "承認者の情報がありません");
+}
+
+async function failClaimed(
+  env: Env,
+  targetId: number,
+  itemId: number | null,
+  error: string,
+): Promise<DispatchResult> {
+  await moveTarget(env.DB, targetId, ["dispatching"], "failed", { error });
+  if (itemId !== null) await rollup(env, itemId);
+  return { ok: false, error };
+}
+
+async function sendClaimedPost(
+  env: Env,
+  campaign: Campaign,
+  targetId: number,
+  claimed: ApprovedLinkVersion,
+  actor: PrActor,
+): Promise<DispatchResult> {
   const target = await getTarget(env.DB, targetId);
-  const item = draft.scheduleItemId
-    ? await getItem(env.DB, campaign.id, draft.scheduleItemId)
-    : null;
-  const post = await deliverable(env, draft);
-  const fail = async (error: string) => {
-    await moveTarget(env.DB, targetId, ["dispatching"], "failed", { error });
-    if (item) await rollup(env, item.id);
-    return { ok: false as const, error };
-  };
-  if (!target || !item || !post) return fail("配信する本文がありません");
-  const text = await textForDelivery(env, actor, campaign, item, post);
+  const item = target ? await getItem(env.DB, campaign.id, target.scheduleItemId) : null;
+  const fail = (error: string) => failClaimed(env, targetId, item?.id ?? null, error);
+  if (!target || !item) return fail(NO_CONTENT);
+  const text = await approvedVersionText(env, actor, campaign, item, claimed);
   if (!text.ok) return fail(text.error);
+  const mediaUrl = (await getVersion(env.DB, claimed.draftId, claimed.version))?.mediaUrl ?? null;
   const created = await callRpc(() =>
     snsService(env).createScheduledPost({
       actor,
@@ -154,7 +217,7 @@ async function dispatchTarget(
       : `${target.account.label}: ${created.code} ${created.message ?? ""}`,
   });
   if (!created.ok) return fail(`sns に予約できませんでした（${created.code}）`);
-  if (draft.dispatchMediaUrl)
+  if (mediaUrl)
     await attachImage(
       env,
       actor,
@@ -162,7 +225,7 @@ async function dispatchTarget(
       item,
       target.account.chapterId,
       created.post.id,
-      draft.dispatchMediaUrl,
+      mediaUrl,
     );
   await moveTarget(env.DB, targetId, ["dispatching"], "scheduled", {
     externalRef: { snsPostId: created.post.id },
@@ -171,26 +234,6 @@ async function dispatchTarget(
   await transitionItem(env.DB, item.id, ["approved", "failed"], "dispatching");
   await rollup(env, item.id);
   return { ok: true, message: `${target.account.label} に予約しました` };
-}
-
-/** `{{shortlink}}` → the item's short link, on a copy (the draft version is never rewritten). */
-async function textForDelivery(
-  env: Env,
-  actor: PrActor,
-  campaign: Campaign,
-  item: ScheduleItem,
-  post: DeliverablePost,
-): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
-  if (!post.text.includes("{{shortlink}}")) return { ok: true, text: post.text };
-  const link = await ensureShortlink(
-    env,
-    actor,
-    campaign,
-    item,
-    post,
-    await fallbackUrl(env, campaign.id),
-  );
-  return link.ok ? { ok: true, text: withShortlink(post.text, link.link.shortUrl) } : link;
 }
 
 async function attachImage(
@@ -227,7 +270,6 @@ async function attachImage(
   });
 }
 
-/** Nobody in that chapter can approve: the target becomes a request item for them. */
 export async function skipTarget(
   env: Env,
   access: CampaignAccess,

@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import {
@@ -64,7 +66,6 @@ function testDb(
     },
   };
 
-  // Preserve SQL and bindings for D1's otherwise opaque PreparedStatement objects.
   const originalPrepare = db.prepare.bind(db);
   db.prepare = ((sql: string) => {
     const statement = originalPrepare(sql) as unknown as {
@@ -76,6 +77,43 @@ function testDb(
   }) as typeof db.prepare;
 
   return { db: db as D1Database, calls, preparedSql, batches };
+}
+
+function migratedDb() {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec("PRAGMA foreign_keys = ON");
+  const migrations = new URL("../../../migrations/", import.meta.url);
+  for (const file of readdirSync(migrations).sort()) {
+    raw.exec(readFileSync(new URL(file, migrations), "utf8"));
+  }
+  type Statement = { sql: string; params: SQLInputValue[] };
+  const run = ({ sql, params }: Statement) => raw.prepare(sql).all(...params);
+  const statement = (sql: string, params: SQLInputValue[] = []) => ({
+    sql,
+    params,
+    bind: (...next: SQLInputValue[]) => statement(sql, next),
+    first: async () => run({ sql, params })[0] ?? null,
+    all: async () => ({ results: run({ sql, params }) }),
+  });
+  const db = {
+    prepare: (sql: string) => statement(sql),
+    async batch(statements: Statement[]) {
+      raw.exec("BEGIN");
+      try {
+        const results = statements.map(({ sql, params }) => {
+          const prepared = raw.prepare(sql);
+          if (prepared.columns().length > 0) return { results: prepared.all(...params) };
+          return { results: [], meta: { changes: Number(prepared.run(...params).changes) } };
+        });
+        raw.exec("COMMIT");
+        return results;
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return { raw, db: db as unknown as D1Database };
 }
 
 describe("listManagedUsers", () => {
@@ -164,6 +202,50 @@ describe("setUserAdmin", () => {
   });
 });
 
+describe("admin revocation and developer-client grants", () => {
+  function seedGrant() {
+    const { raw, db } = migratedDb();
+    raw.exec(`INSERT INTO "user" (id, name, email, is_admin) VALUES
+      ('owner', 'Owner', 'owner@example.com', 0),
+      ('user-1', 'User', 'user@example.com', 0),
+      ('admin-1', 'Admin', 'admin@example.com', 1)`);
+    raw.exec(`INSERT INTO "oauthClient" (id, "clientId", "redirectUris", "userId") VALUES
+      ('c1', 'dev-app', '[]', 'owner')`);
+    raw.exec(`INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "createdAt", "updatedAt")
+      VALUES ('consent', 'dev-app', 'user-1', '[]', '2026-11-01', '2026-11-01')`);
+    raw.exec(`INSERT INTO "verification" (id, identifier, value, "expiresAt", "createdAt", "updatedAt")
+      VALUES ('code', 'code', '{"type":"authorization_code","query":{"client_id":"dev-app"},"userId":"user-1"}',
+        '2999-01-01', '2026-11-01', '2026-11-01')`);
+    raw.exec(`DELETE FROM "verification" WHERE id = 'code'`);
+    raw.exec(`INSERT INTO "oauthRefreshToken"
+      (id, token, "clientId", "userId", "expiresAt", "createdAt", scopes, "authorizationCodeId")
+      VALUES ('r1', 't1', 'dev-app', 'user-1', '2999-01-01', '2026-11-01', '[]', 'code')`);
+    const counts = () => ({
+      consent: raw.prepare(`SELECT id FROM "oauthConsent"`).all().length,
+      refresh: raw.prepare(`SELECT id FROM "oauthRefreshToken"`).all().length,
+    });
+    return { db, counts };
+  }
+
+  it("revoking a user's sessions revokes their developer-client consent", async () => {
+    const { db, counts } = seedGrant();
+
+    await revokeUserSessions(db, { actorId: "admin-1", targetId: "user-1" });
+
+    expect(counts()).toEqual({ consent: 0, refresh: 0 });
+  });
+
+  it("changing a user's admin flag resets their tokens but keeps their consent", async () => {
+    const { db, counts } = seedGrant();
+
+    await expect(
+      setUserAdmin(db, { actorId: "admin-1", targetId: "user-1", isAdmin: true }),
+    ).resolves.toEqual({ status: "updated" });
+
+    expect(counts()).toEqual({ consent: 1, refresh: 0 });
+  });
+});
+
 describe("setUserChapters", () => {
   it("activates every selected chapter before replacing unselected memberships", async () => {
     const { db, preparedSql, batches } = testDb({
@@ -180,6 +262,28 @@ describe("setUserChapters", () => {
     expect(
       preparedSql.some((sql) => sql.includes("DELETE FROM memberships WHERE user_id = ?")),
     ).toBe(true);
+  });
+
+  it("keeps the user's developer clients enabled when moving them to another chapter", async () => {
+    const { raw, db } = migratedDb();
+    raw.exec(`INSERT INTO chapters (id, slug, name, kind) VALUES
+      (1, 'tokyo', 'Tokyo', 'gdg'), (2, 'osaka', 'Osaka', 'gdg')`);
+    raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('user-1', 'User', 'user@example.com')`);
+    raw.exec(`INSERT INTO memberships (user_id, chapter_id, role, status)
+      VALUES ('user-1', 1, 'member', 'active')`);
+    raw.exec(`INSERT INTO "oauthClient" (id, "clientId", "redirectUris", "userId", disabled)
+      VALUES ('client-1', 'dev-app', '[]', 'user-1', 0)`);
+
+    await expect(setUserChapters(db, { targetId: "user-1", chapterIds: [2] })).resolves.toEqual({
+      status: "updated",
+    });
+
+    expect(raw.prepare("SELECT chapter_id, status FROM memberships").all()).toEqual([
+      { chapter_id: 2, status: "active" },
+    ]);
+    expect(raw.prepare(`SELECT disabled FROM "oauthClient" WHERE id = 'client-1'`).get()).toEqual({
+      disabled: 0,
+    });
   });
 
   it("does not remove the final active organizer from an unselected chapter", async () => {

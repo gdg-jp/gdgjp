@@ -3,21 +3,18 @@ import {
   type ImageUploadResult,
   MAX_IMAGE_UPLOAD_BYTES,
 } from "@gdgjp/gdg-lib";
+import { canAccessFolder } from "~/features/folders/policy";
+import { getFolder } from "~/features/folders/repository.server";
 import { validateImageFile } from "./file";
 import { generateUniqueImageId } from "./id.server";
 import { imageUrl } from "./img-url";
+import { setImageFolderForActor } from "./metadata.server";
 import { resolveActorChapter } from "./policy";
 import { probeImageDimensions } from "./probe.server";
 import { createImage } from "./repository.server";
 import { type ImageActor, type ImageServiceResult, fail, ok } from "./result";
 import { deleteOriginal, putOriginal } from "./storage.server";
 
-/**
- * Creates a brand-new image: R2 write happens before the D1 insert (the row
- * references the object), so a D1 failure rolls back the just-written object.
- * Reused as-is by the cookie-session upload route, the local-dev internal
- * upload route, and the ImageUploadService RPC entrypoint used by tinyurl.
- */
 export async function uploadImage(
   env: Env,
   ctx: ExecutionContext,
@@ -53,7 +50,6 @@ export async function uploadImage(
     await createImage(env.DB, {
       id,
       userId: ownerId,
-      accountId: ownerId,
       chapterId: input.chapterId,
       r2Key: id,
       contentType: input.contentType,
@@ -94,10 +90,6 @@ async function upsertImageOwner(db: D1Database, user: ImageUploadInput["user"]):
   return user.id;
 }
 
-/**
- * CLI-facing upload: unlike the dashboard's single "primary" chapter, a
- * bearer-token caller may belong to several chapters and must select one.
- */
 export async function uploadImageForActor(
   env: Env,
   ctx: ExecutionContext,
@@ -117,5 +109,25 @@ export async function uploadImageForActor(
     user: actor.user,
     chapterId: chapter.chapterId,
   });
+  return ok(result);
+}
+
+export async function uploadImageToFolderForActor(
+  env: Env,
+  ctx: ExecutionContext,
+  actor: ImageActor,
+  input: Omit<ImageUploadInput, "user" | "chapterId">,
+  folderId: number,
+): Promise<ImageServiceResult<ImageUploadResult>> {
+  const folder = await getFolder(env.DB, folderId);
+  if (!folder) return fail("folder_not_found");
+  if (!canAccessFolder(actor, folder)) return fail("forbidden");
+
+  const result = await uploadImage(env, ctx, {
+    ...input,
+    user: actor.user,
+    chapterId: folder.chapterId,
+  });
+  await setImageFolderForActor(env, actor, result.id, folder.id);
   return ok(result);
 }

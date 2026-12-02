@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMountEffect, useValueChange } from "@gdgjp/gdg-lib/react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useFetcher } from "react-router";
 import ConfirmDialog from "~/components/ConfirmDialog";
@@ -28,7 +29,6 @@ interface ArchivedContentProps {
   lang: "ja" | "en";
 }
 
-// Module-level cache — survives component unmounts (popover close/reopen)
 let cachedArchived: ArchivedData | null = null;
 
 export default function ArchivedContent({ open, onClose, lang }: ArchivedContentProps) {
@@ -43,14 +43,13 @@ export default function ArchivedContent({ open, onClose, lang }: ArchivedContent
     listFetcher.load("/api/archived");
   }, [listFetcher.load]);
 
-  useEffect(() => {
+  useMountEffect(() => {
     if (open) loadArchived();
-  }, [open, loadArchived]);
+  });
 
-  // Reload list after a successful action
-  useEffect(() => {
-    if (actionFetcher.data?.ok) loadArchived();
-  }, [actionFetcher.data, loadArchived]);
+  useValueChange(actionFetcher.data, (result) => {
+    if (result?.ok) loadArchived();
+  });
 
   const data = cachedArchived;
   const isFirstLoad = listFetcher.state === "loading" && !data;
@@ -66,7 +65,6 @@ export default function ArchivedContent({ open, onClose, lang }: ArchivedContent
 
   return (
     <>
-      {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
         <h2 className="text-base font-semibold text-foreground">{t("archived.title")}</h2>
         <button
@@ -79,7 +77,6 @@ export default function ArchivedContent({ open, onClose, lang }: ArchivedContent
         </button>
       </div>
 
-      {/* List */}
       <div className="max-h-80 overflow-y-auto px-5 py-3">
         {isFirstLoad ? (
           <ListSkeleton rows={4} />
@@ -142,7 +139,6 @@ export default function ArchivedContent({ open, onClose, lang }: ArchivedContent
         )}
       </div>
 
-      {/* View all footer */}
       <div className="border-t border-border px-5 py-3">
         <Link
           to="/archived"

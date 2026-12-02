@@ -1,29 +1,22 @@
 #!/usr/bin/env node
-// Compiles the narrow ACL evaluator surface (src/acl/**) to dist/ and writes a
-// self-contained dist/package.json so `npm publish` (run from inside dist/) never
-// sees the workspace-only fields (private, devDependencies, react/radix peer deps,
-// the src/-pointing exports map) that the rest of gdg-lib's package.json carries
-// for pnpm workspace consumers. Publishing this narrow surface, not the whole
-// package, is deliberate: see docs/agents-local-refactoring/13-xangi-packaging.md.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const distDir = join(root, "dist");
+const distDir = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist");
 
 rmSync(distDir, { recursive: true, force: true });
 // Run the compiler's JS entry with Node: on Windows `tsc` on PATH is tsc.cmd,
 // which execFileSync cannot start without a shell.
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json", "--outDir", distDir], {
+  cwd: root,
+  stdio: "inherit",
+});
 
-// tsc emits the extensionless relative specifiers written in src/acl (this
-// monorepo's tsconfig.base.json uses moduleResolution "Bundler", which never
-// needs an extension). Plain Node ESM does need one, so add ".js" to every
-// bare-specifier import/export before publishing.
 function addJsExtensions(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
@@ -73,3 +66,17 @@ const publishManifest = {
 
 mkdirSync(distDir, { recursive: true });
 writeFileSync(join(distDir, "package.json"), `${JSON.stringify(publishManifest, null, 2)}\n`);
+
+const readme = `# ${publishManifest.name}
+
+${publishManifest.description}. Import it from \`${publishManifest.name}/acl/agent\`.
+
+## Span ACLs are not a security boundary
+
+\`<acl>\` span tags (\`parseAclSpans\`, \`redactAclSpans\`, \`validateAclSpans\`) depend on the
+LLM that wrote the page reporting its sources correctly. They only hide specific sentences
+inside a page that is otherwise visible to the reader. Enforce access with the real boundaries:
+raw source access (\`canClassesAccessSourceInChannel\`) and page-level visibility
+(\`canClassesSeePageInChannel\`). Never rely on span redaction to protect content.
+`;
+writeFileSync(join(distDir, "README.md"), readme);

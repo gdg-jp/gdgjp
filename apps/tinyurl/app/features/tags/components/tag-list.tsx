@@ -26,8 +26,9 @@ import {
   cn,
   toast,
 } from "@gdgjp/design-system";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Form, useFetcher } from "react-router";
+import { useValueChange } from "@gdgjp/gdg-lib/react";
+import { type ReactNode, useState } from "react";
+import { useFetcher } from "react-router";
 import { GdgMark } from "~/components/gdg-mark";
 import type { ActionData } from "~/features/tags/page.server";
 import { TAG_COLORS } from "~/features/tags/tag-colors";
@@ -179,19 +180,16 @@ export function CreateTagForm({
   const [color, setColor] = useState<TagColor>("gray");
   const [scope, setScope] = useState<"user" | "chapter">("user");
   const submitting = fetcher.state !== "idle";
-  const lastDataRef = useRef<unknown>(null);
 
-  useEffect(() => {
-    const data = fetcher.data;
-    if (!data || data === lastDataRef.current) return;
-    lastDataRef.current = data;
+  useValueChange(fetcher.data, (data) => {
+    if (!data) return;
     if ("ok" in data && data.ok) {
       toast.success(`Tag "${name}" created`);
       onDone();
     } else if ("error" in data && data.error) {
       toast.error(data.error);
     }
-  }, [fetcher.data, name, onDone]);
+  });
 
   return (
     <FormShell
@@ -278,19 +276,16 @@ export function EditTagForm({ tag, onDone }: { tag: TagRow; onDone: () => void }
   const [name, setName] = useState(tag.name);
   const [color, setColor] = useState<TagColor>(normalizeColor(tag.color));
   const submitting = fetcher.state !== "idle";
-  const lastDataRef = useRef<unknown>(null);
 
-  useEffect(() => {
-    const data = fetcher.data;
-    if (!data || data === lastDataRef.current) return;
-    lastDataRef.current = data;
+  useValueChange(fetcher.data, (data) => {
+    if (!data) return;
     if ("ok" in data && data.ok) {
       toast.success(`Tag "${name}" updated`);
       onDone();
     } else if ("error" in data && data.error) {
       toast.error(data.error);
     }
-  }, [fetcher.data, name, onDone]);
+  });
 
   return (
     <FormShell title="Edit tag" description="Update the tag name or color.">
@@ -338,6 +333,12 @@ export function EditTagForm({ tag, onDone }: { tag: TagRow; onDone: () => void }
 }
 
 export function DeleteTagAlert({ tag, onClose }: { tag: TagRow | null; onClose: () => void }) {
+  const fetcher = useFetcher<ActionData>();
+
+  useValueChange(fetcher.data, (data) => {
+    if (data && "error" in data) toast.error(data.error);
+  });
+
   return (
     <AlertDialog open={tag !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -364,15 +365,16 @@ export function DeleteTagAlert({ tag, onClose }: { tag: TagRow | null; onClose: 
             <Button variant="outline">Cancel</Button>
           </AlertDialogCancel>
           {tag ? (
-            <Form method="post" onSubmit={onClose}>
-              <input type="hidden" name="intent" value="delete" />
-              <input type="hidden" name="id" value={tag.id} />
-              <AlertDialogAction asChild>
-                <Button variant="danger" type="submit">
-                  Delete
-                </Button>
-              </AlertDialogAction>
-            </Form>
+            <AlertDialogAction asChild>
+              <Button
+                variant="danger"
+                onClick={() =>
+                  fetcher.submit({ intent: "delete", id: String(tag.id) }, { method: "post" })
+                }
+              >
+                Delete
+              </Button>
+            </AlertDialogAction>
           ) : null}
         </div>
       </AlertDialogContent>

@@ -1,3 +1,4 @@
+import { isHostOrSubdomain } from "@gdgjp/gdg-lib/url";
 import { data, redirect } from "react-router";
 import { nextGooglePhotosPollAt } from "~/features/google-photos/polling";
 import { nowIso } from "~/lib/utils";
@@ -5,7 +6,8 @@ import { nowIso } from "~/lib/utils";
 function publicAlbumUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || !url.hostname.endsWith("photos.google.com")) return null;
+    if (url.protocol !== "https:" || !isHostOrSubdomain(url.hostname, "photos.google.com"))
+      return null;
     return url.toString();
   } catch {
     return null;
@@ -44,8 +46,6 @@ export async function updateAlbumSettings(request: Request, env: Env, chapterId:
     .first<{ id: string; album_url: string }>();
   const albumChanged = Boolean(existing && existing.album_url !== albumUrl);
   if (existing && albumChanged) {
-    // Stop an in-flight import before removing its media. The run-scoped lease prevents it
-    // from adding old-album photos back after this reset.
     await env.DB.prepare(
       "UPDATE google_photos_albums SET enabled = 0, lease_expires_at = NULL, active_run_id = NULL, updated_at = ? WHERE id = ?",
     )

@@ -7,10 +7,16 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const distDir = join(root, "dist");
+const distDir = mkdtempSync(join(tmpdir(), "gdg-lib-dist-"));
 
 describe("build-publish-package", () => {
-  execFileSync("node", ["scripts/build-publish-package.mjs"], { cwd: root, stdio: "pipe" });
+  afterAll(() => {
+    rmSync(distDir, { recursive: true, force: true });
+  });
+  execFileSync("node", ["scripts/build-publish-package.mjs", distDir], {
+    cwd: root,
+    stdio: "pipe",
+  });
   const files = readdirSync(distDir).sort();
   const manifest = JSON.parse(readFileSync(join(distDir, "package.json"), "utf8"));
 
@@ -26,6 +32,14 @@ describe("build-publish-package", () => {
     expect(manifest.devDependencies).toBeUndefined();
     expect(manifest.peerDependencies).toBeUndefined();
     expect(manifest.scripts).toBeUndefined();
+  });
+
+  it("ships a README stating that span ACLs are not a security boundary", () => {
+    expect(files).toContain("README.md");
+    const readme = readFileSync(join(distDir, "README.md"), "utf8");
+    expect(readme).toContain("Span ACLs are not a security boundary");
+    expect(readme).toContain("canClassesAccessSourceInChannel");
+    expect(readme).toContain("canClassesSeePageInChannel");
   });
 
   it("keeps the published surface narrow: only ./acl/agent", () => {
@@ -50,13 +64,6 @@ describe("build-publish-package", () => {
     }
   });
 
-  // The failure mode this guards against is real: an earlier version of this
-  // package used `publishConfig.exports` to remap "." to dist/, which `npm pack`
-  // silently ignored, and a separate earlier version emitted extensionless
-  // relative imports that Node's ESM resolver rejects. Neither was caught by
-  // asserting on file lists or manifest JSON alone -- only actually installing
-  // the packed tarball into a scratch project with no sibling checkout and
-  // importing it through Node's real resolver caught them.
   describe("consumed exactly like an external package (packed, installed, no sibling checkout)", () => {
     const scratchDir = mkdtempSync(join(tmpdir(), "gdg-lib-consumer-"));
     let installedName = "";
@@ -95,8 +102,10 @@ describe("build-publish-package", () => {
       expect(() =>
         execFileSync("node", ["smoke.mjs"], { cwd: scratchDir, stdio: "pipe" }),
       ).not.toThrow();
+      expect(
+        readFileSync(join(scratchDir, "node_modules", installedName, "README.md"), "utf8"),
+      ).toContain("Span ACLs are not a security boundary");
 
-      // Ensure ./acl is NOT exported and fails to import
       writeFileSync(join(scratchDir, "smoke-not-exported.mjs"), `import "${installedName}/acl";`);
       expect(() =>
         execFileSync("node", ["smoke-not-exported.mjs"], { cwd: scratchDir, stdio: "pipe" }),
@@ -113,7 +122,6 @@ describe("build-publish-package", () => {
           "void v; void k;",
         ].join("\n"),
       );
-      // node_modules/.bin/tsc is a shell script, which Windows cannot execute directly.
       const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
       expect(() =>
         execFileSync(

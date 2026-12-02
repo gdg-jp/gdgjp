@@ -6,6 +6,7 @@ import {
   DialogTitle,
   toast,
 } from "@gdgjp/design-system";
+import { useNow, useValueChange } from "@gdgjp/gdg-lib/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Help } from "~/components/Help";
 import { RoundToggle } from "~/components/RoundToggle";
@@ -41,7 +42,6 @@ import { LangToggle } from "./LangToggle";
 import { CamControl, MicControl, MicToggle, ShareToggle, SpeakerControl } from "./MediaControls";
 import { MiniWindowPortal, useMiniWindow } from "./MiniWindow";
 
-/** After this long without a working connection the yellow bar turns red. */
 const OFFLINE_AFTER_MS = 30_000;
 
 function operatorRefs(operators: Peer[]): RemoteRef[] {
@@ -62,13 +62,9 @@ function operatorRefs(operators: Peer[]): RemoteRef[] {
 
 function useDisconnectedFor(connected: boolean): number {
   const [since, setSince] = useState<number | null>(null);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (connected) return setSince(null);
-    setSince((s) => s ?? Date.now());
-    const timer = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(timer);
-  }, [connected]);
+  if (connected && since !== null) setSince(null);
+  if (!connected && since === null) setSince(Date.now());
+  useNow(connected ? null : 1000);
   return since === null ? 0 : Date.now() - since;
 }
 
@@ -123,13 +119,11 @@ export function SpeakerRoom({
   const onAir = !!view?.onAir && !!view.slot;
   const remaining = useRemaining(view?.timer, room.clockOffset);
 
-  // ─── cues & notifications ────────────────────────────────────────────
   const messages = view?.messages ?? [];
   const { cue, ack } = useOpenCue(messages);
   const pip = useMiniWindow();
   useCueAlerts(cue, pip.isOpen);
 
-  // ─── screen share (+ mini window in the same click) ─────────────────
   const share = () => {
     void media.shareScreen();
     if (pip.supported && !pip.isOpen) {
@@ -138,13 +132,13 @@ export function SpeakerRoom({
       if (Notification.permission === "default") void Notification.requestPermission();
     }
   };
-  useEffect(() => {
-    if (!media.screenEndedByBrowser) return;
+  useValueChange(media.screenEndedByBrowser, (ended) => {
+    if (!ended) return;
     toast(t("shareStopped"), {
       action: { label: t("reshare"), onClick: () => void media.shareScreen() },
       duration: 10_000,
     });
-  }, [media.screenEndedByBrowser, media.shareScreen, t]);
+  });
 
   const denied = media.problem.mic === "denied" || media.problem.camera === "denied";
 
@@ -346,10 +340,6 @@ export function SpeakerRoom({
   );
 }
 
-/**
- * Without a mini window the speaker may be looking at slides: surface new
- * cues through a system notification and a blinking tab title.
- */
 function useCueAlerts(cue: Message | null, pipOpen: boolean) {
   const lastId = useRef<string | null>(null);
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isDesignSourceFile } from "../../scripts/check-design-harness.mjs";
 
@@ -15,18 +15,18 @@ const CI_WORKSPACES = [
   { directory: "apps/wiki", workspace: "@gdgjp/wiki", build: true, e2e: true },
   { directory: "apps/img", workspace: "@gdgjp/img", build: true, e2e: true },
   { directory: "apps/scheduler", workspace: "@gdgjp/scheduler", build: true, e2e: true },
-  { directory: "apps/sns", workspace: "@gdgjp/sns", build: true, e2e: false },
-  { directory: "apps/connpass", workspace: "@gdgjp/connpass", build: true, e2e: false },
+  { directory: "apps/sns", workspace: "@gdgjp/sns", build: true, e2e: true },
+  { directory: "apps/connpass", workspace: "@gdgjp/connpass", build: true, e2e: true },
   { directory: "apps/pay", workspace: "@gdgjp/pay", build: true, e2e: true },
-  { directory: "apps/ost", workspace: "@gdgjp/ost", build: true, e2e: false },
+  { directory: "apps/ost", workspace: "@gdgjp/ost", build: true, e2e: true },
   { directory: "apps/roster", workspace: "@gdgjp/roster", build: true, e2e: true },
   { directory: "apps/mc", workspace: "@gdgjp/mc", build: true, e2e: true },
-  { directory: "apps/screen", workspace: "@gdgjp/screen", build: true, e2e: false },
+  { directory: "apps/screen", workspace: "@gdgjp/screen", build: true, e2e: true },
   { directory: "apps/deck", workspace: "@gdgjp/deck", build: true, e2e: true },
   { directory: "apps/roulette", workspace: "@gdgjp/roulette", build: true, e2e: true },
   { directory: "apps/pr", workspace: "@gdgjp/pr", build: true, e2e: true },
   { directory: "apps/meet", workspace: "@gdgjp/meet", build: true, e2e: true },
-  { directory: "apps/website", workspace: "@gdgjp/website", build: true, e2e: false },
+  { directory: "apps/website", workspace: "@gdgjp/website", build: true, e2e: true },
   {
     directory: "apps/live-checkin",
     workspace: "@gdgjp/live-checkin",
@@ -34,6 +34,12 @@ const CI_WORKSPACES = [
     e2e: false,
   },
   { directory: "packages/gdg-lib", workspace: "@gdgjp/gdg-lib", build: false, e2e: false },
+  {
+    directory: "packages/ui-properties",
+    workspace: "@gdgjp/ui-properties",
+    build: false,
+    e2e: false,
+  },
   {
     directory: "apps/tinyurl-gateway",
     workspace: "@gdgjp/tinyurl-gateway",
@@ -45,7 +51,7 @@ const CI_WORKSPACES = [
   { directory: "apps/go-extension", workspace: "@gdgjp/go-extension", build: true, e2e: false },
 ];
 
-const DEPLOY_TARGETS = [
+export const DEPLOY_TARGETS = [
   {
     app: "accounts",
     workspace: "@gdgjp/accounts",
@@ -149,6 +155,7 @@ const DEPLOY_TARGETS = [
   { app: "mcp", workspace: "@gdgjp/mcp", provider: "cloudflare", migrate: false },
 ];
 
+const UI_PROPERTIES_DEPENDENTS = ["wiki", "pr", "accounts", "ost", "screen", "pay", "tinyurl"];
 const GDG_LIB_DEPENDENTS = new Set([
   "accounts",
   "tinyurl",
@@ -180,6 +187,93 @@ const GLOBAL_INPUTS = new Set([
 
 const BIOME_FILE_PATTERN = /\.(?:[cm]?[jt]sx?|jsonc?|css|graphql|ya?ml)$/;
 const OPENAPI_DIRECTORIES = new Set(["accounts", "img", "tinyurl", "wiki", "connpass", "sns"]);
+const E2E_HARNESS_INPUTS = new Set([
+  "scripts/run-e2e-dev.mjs",
+  "scripts/run-isolated-e2e.mjs",
+  "scripts/verification/workspace-snapshot.mjs",
+  "scripts/verification/serve-vite.mjs",
+]);
+
+export function isE2EHarnessInput(file) {
+  return E2E_HARNESS_INPUTS.has(file);
+}
+
+const JOB_LIFECYCLE_PREFIXES = [
+  ".agents/skills/verify-job-lifecycle/",
+  "apps/wiki/app/features/jobs/",
+  "apps/wiki/app/db/schema/",
+  "apps/wiki/app/routes/api/runner/",
+  "apps/wiki/tests/fixtures/",
+  "apps/wiki/migrations/",
+  "apps/cli/internal/wiki/runner/",
+  "apps/cli/internal/pr/runner/",
+];
+const JOB_LIFECYCLE_FILES = new Set([
+  "apps/wiki/app/features/spaces/test-db.ts",
+  "apps/wiki/app/features/agent-api/runner-identity.server.ts",
+  "apps/wiki/schema.sql",
+  "apps/wiki/package.json",
+  "apps/wiki/vitest.config.ts",
+  "apps/wiki/tsconfig.json",
+  "apps/cli/go.mod",
+  "apps/cli/go.sum",
+  "scripts/verification/workspace-snapshot.mjs",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "package.json",
+  "tsconfig.base.json",
+]);
+
+export const ALLOY_VERIFIERS = ["verify-accounts-client-revocation"];
+const ALLOY_HARNESS = new Set([
+  "scripts/verification/alloy.mjs",
+  "scripts/verification/alloy-skill.mjs",
+]);
+
+function alloyCoverage(skill) {
+  const coverage = JSON.parse(
+    readFileSync(new URL(`../../.agents/skills/${skill}/coverage.json`, import.meta.url), "utf8"),
+  );
+  const packages = Object.values(coverage.packages ?? {});
+  return {
+    prefixes: [`.agents/skills/${skill}/`, ...coverage.censusRoots.map((root) => `${root}/`)],
+    files: new Set([
+      ...Object.keys(coverage.sources),
+      ...coverage.anchors.map((anchor) => anchor.file),
+      ...packages.map((entry) => `${entry.from}/package.json`),
+      ...(packages.length ? ["pnpm-lock.yaml"] : []),
+    ]),
+  };
+}
+
+export function alloyVerifiers(files) {
+  return ALLOY_VERIFIERS.filter((skill) => {
+    const { prefixes, files: inputs } = alloyCoverage(skill);
+    return files.some(
+      (file) =>
+        ALLOY_HARNESS.has(file) ||
+        inputs.has(file) ||
+        prefixes.some((prefix) => file.startsWith(prefix)),
+    );
+  });
+}
+
+export const MUTATION_PROJECTS = ["packages/gdg-lib", "apps/accounts"];
+const MUTATION_RUNNER = "scripts/run-mutation.mjs";
+
+function mutationProjects(files) {
+  if (files.includes(MUTATION_RUNNER)) return [...MUTATION_PROJECTS];
+  return MUTATION_PROJECTS.filter((project) =>
+    files.some((file) => file.startsWith(`${project}/`)),
+  );
+}
+
+export function isJobLifecycleInput(file) {
+  return (
+    JOB_LIFECYCLE_FILES.has(file) ||
+    JOB_LIFECYCLE_PREFIXES.some((prefix) => file.startsWith(prefix))
+  );
+}
 
 function unique(values) {
   return [...new Set(values)];
@@ -206,9 +300,20 @@ function allResults() {
     scriptTests: true,
     cli: true,
     designSource: true,
+    engineering: true,
+    jobLifecycle: true,
+    alloy: [...ALLOY_VERIFIERS],
+    mutation: [...MUTATION_PROJECTS],
     full: true,
   };
 }
+
+const cliContractInputs = new Set([
+  "apps/tinyurl/app/features/campaigns/campaign-cli-analytics.ts",
+  "apps/wiki/app/features/spaces/shared.ts",
+  "apps/wiki/app/features/jobs/answer.server.ts",
+  "skills",
+]);
 
 export function classifyChanges(files, { forceAll = false } = {}) {
   if (forceAll) {
@@ -220,6 +325,7 @@ export function classifyChanges(files, { forceAll = false } = {}) {
     (file) =>
       GLOBAL_INPUTS.has(file) ||
       file === ".github/workflows/ci.yml" ||
+      file === ".github/scripts/run-affected.mjs" ||
       file.startsWith(".github/actions/") ||
       file.startsWith(".github/scripts/changed-workspaces."),
   );
@@ -238,11 +344,8 @@ export function classifyChanges(files, { forceAll = false } = {}) {
     }
   }
 
-  // pr bundles the Playbook (rules, templates, check scripts) from the skills submodule at build
-  // time, so a skills update is a pr change.
   if (directDirectories.has("skills")) affectedDirectories.add("apps/pr");
 
-  // A submodule update appears as the path itself, without changed source filenames.
   if (directDirectories.has("packages/design-system")) {
     for (const directory of [
       "accounts",
@@ -263,11 +366,16 @@ export function classifyChanges(files, { forceAll = false } = {}) {
     }
   }
 
+  const testedDirectories = new Set(affectedDirectories);
+  if (directDirectories.has("packages/ui-properties")) {
+    for (const directory of UI_PROPERTIES_DEPENDENTS) testedDirectories.add(`apps/${directory}`);
+  }
+
   const ciTargets = ciGlobal
     ? CI_WORKSPACES
     : CI_WORKSPACES.filter(
         ({ directory }) =>
-          affectedDirectories.has(directory) ||
+          testedDirectories.has(directory) ||
           normalizedFiles.some((file) => file === directory || file.startsWith(`${directory}/`)),
       );
   const deployTargets = deployGlobal
@@ -290,7 +398,7 @@ export function classifyChanges(files, { forceAll = false } = {}) {
   return {
     ci: ciTargets.map(({ workspace }) => workspace),
     build: ciTargets.filter(({ build }) => build).map(({ workspace }) => workspace),
-    e2e: (normalizedFiles.includes("scripts/run-e2e-dev.mjs") ? CI_WORKSPACES : ciTargets)
+    e2e: (normalizedFiles.some(isE2EHarnessInput) ? CI_WORKSPACES : ciTargets)
       .filter(({ e2e }) => e2e)
       .map(({ directory }) => workspaceName(directory)),
     deploy: deployTargets,
@@ -299,11 +407,31 @@ export function classifyChanges(files, { forceAll = false } = {}) {
     scriptTests: normalizedFiles.some(
       (file) =>
         /^\.github\/scripts\/.*\.mjs$/.test(file) ||
+        file.startsWith(".github/scripts/fixtures/") ||
+        file.startsWith("scripts/verification/") ||
+        file.startsWith(".agents/skills/verify-apps/scripts/") ||
+        file === "scripts/verification-summary.mjs" ||
+        file.startsWith("scripts/staging/") ||
         file === "scripts/check-ui-conventions.mjs" ||
         file === "scripts/check-design-harness.mjs" ||
+        file === "scripts/pstack.mjs" ||
+        file === "scripts/check-docs.mjs" ||
+        file === "scripts/check-workspace-boundaries.mjs" ||
+        file === "scripts/check-app-conventions.mjs" ||
+        file === "scripts/app-conventions.json" ||
+        file === "scripts/check-code-comments.mjs" ||
+        file === "scripts/check-effects.mjs" ||
+        file === "scripts/count-baseline.mjs" ||
+        file === "scripts/code-comment-exceptions.json" ||
+        file === "scripts/engineering-health.mjs" ||
         file === "scripts/run-ci.mjs" ||
         file === "scripts/run-go-ci.mjs" ||
-        file === "scripts/run-e2e-dev.mjs" ||
+        file === MUTATION_RUNNER ||
+        isE2EHarnessInput(file) ||
+        file === "apps/wiki/tests/e2e/setup.ts" ||
+        /^apps\/pr\/(?:e2e\/(?:run\.mjs|global-setup\.ts|fonts\.ts)|(?:vite|playwright)\.config\.ts|package\.json)$/.test(
+          file,
+        ) ||
         file === "apps/wiki/tests/architecture/ui-conventions-baseline.json" ||
         file === ".github/scripts/shell-allowlist.txt" ||
         file.endsWith(".sh"),
@@ -314,9 +442,20 @@ export function classifyChanges(files, { forceAll = false } = {}) {
         (file) =>
           file.startsWith("apps/cli/") ||
           file.startsWith("packages/gdg-lib/src/acl/") ||
+          cliContractInputs.has(file) ||
           file === "scripts/run-go-ci.mjs",
       ),
     designSource: normalizedFiles.some((file) => isDesignSourceFile(file)),
+    jobLifecycle: ciGlobal || normalizedFiles.some(isJobLifecycleInput),
+    alloy: ciGlobal ? [...ALLOY_VERIFIERS] : alloyVerifiers(normalizedFiles),
+    mutation: mutationProjects(normalizedFiles),
+    engineering:
+      ciGlobal ||
+      normalizedFiles.some((file) =>
+        /^(?:\.agents\/|\.claude\/|\.codex\/|\.cursor\/|scripts\/pstack\.mjs$|packages\/gdg-lib\/src\/acl\/|tsconfig\.node-scripts\.json$)/.test(
+          file,
+        ),
+      ),
     full: false,
   };
 }
@@ -361,6 +500,9 @@ function changedFiles(base, head) {
 
 function workflowOutputs(result, base, head) {
   return {
+    engineering: String(result.engineering),
+    "job-lifecycle": String(result.jobLifecycle),
+    alloy: JSON.stringify(result.alloy),
     ci: JSON.stringify(result.ci),
     build: JSON.stringify(result.build),
     e2e: JSON.stringify(result.e2e),
@@ -371,6 +513,7 @@ function workflowOutputs(result, base, head) {
     "script-tests": String(result.scriptTests),
     cli: String(result.cli),
     "design-source": String(result.designSource),
+    mutation: JSON.stringify(result.mutation),
     full: String(result.full),
     base: base ?? "",
     head: head ?? "",

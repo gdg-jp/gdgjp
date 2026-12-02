@@ -8,12 +8,11 @@ const mocks = vi.hoisted(() => ({
   identity: {
     user: { id: "oidc-subject-1", email: "admin@example.com", isAdmin: true as boolean },
     chapters: [] as Array<{ chapterId: string; role: string }>,
+    client: { id: "gdg-cli", firstParty: true } as { id: string; firstParty: boolean },
   },
 }));
 
 vi.mock("~/features/spaces/access.server", async (importOriginal) => {
-  // The outer (space) layer has its own tests in features/spaces; here every caller is
-  // an owner of the default space so these tests keep exercising the inner ACL.
   const original = await importOriginal<typeof import("~/features/spaces/access.server")>();
   const space = {
     id: "gdg-jp",
@@ -36,8 +35,6 @@ vi.mock("~/features/spaces/access.server", async (importOriginal) => {
   };
 });
 
-// Page writes through /sync are runner-only (agent pages); these cases run as the runner
-// unless a test switches `mocks.isRunner` off.
 vi.mock("~/features/agent-api/runner-identity.server", () => ({
   getCliOrRunnerIdentity: vi.fn().mockImplementation(async () => ({
     ...mocks.identity,
@@ -217,6 +214,7 @@ beforeEach(() => {
   mocks.identity = {
     user: { id: "oidc-subject-1", email: "admin@example.com", isAdmin: true },
     chapters: [],
+    client: { id: "gdg-cli", firstParty: true },
   };
   vi.mocked(getAgentInstructions).mockResolvedValue({
     content: "existing instructions",
@@ -225,6 +223,19 @@ beforeEach(() => {
 });
 
 describe("Wiki CLI sync action", () => {
+  it("refuses a developer app's token before reading the body", async () => {
+    const client = mocks.identity.client;
+    mocks.identity.client = { id: "dev-app", firstParty: false };
+    try {
+      const { args, batch } = actionArgs([]);
+      const response = await action(args);
+      expect(response.status).toBe(403);
+      expect(batch).not.toHaveBeenCalled();
+    } finally {
+      mocks.identity.client = client;
+    }
+  });
+
   it("creates a client-ID parent and child in one D1 batch", async () => {
     const parent = page("parent-client-id", "parent", null);
     const child = page("child-client-id", "child", parent.id);
@@ -298,9 +309,7 @@ describe("Wiki CLI sync action", () => {
       [storedPage({ id: "page-1", visibility: "member", contentJa: "旧本文", contentEn: "Body" })],
       [],
       [],
-      // pageAclClearance
       [],
-      // validatePageAclForSync
       [],
     ];
     const base = page("page-1", "page", null);
@@ -420,6 +429,7 @@ describe("Wiki CLI sync action", () => {
     mocks.identity = {
       user: { id: "member-1", email: "member@example.com", isAdmin: false },
       chapters: [{ chapterId: "tokyo", role: "member" }],
+      client: { id: "gdg-cli", firstParty: true },
     };
     mocks.allResults = [
       [
@@ -431,7 +441,6 @@ describe("Wiki CLI sync action", () => {
       ],
       [],
       [],
-      // pageAclClearance source lookup — missing/unreadable → deny for non-admin
       [],
     ];
     const upsert = page("page-1", "page", null);
@@ -452,7 +461,6 @@ describe("Wiki CLI sync action", () => {
       [],
       [],
       [],
-      // validatePageAclForSync cited-source lookup
       [
         {
           id: "org-src",
@@ -497,9 +505,7 @@ describe("Wiki CLI sync action", () => {
       [storedPage({ id: "page-1", contentJa: "旧本文", contentEn: enSpan })],
       [],
       [],
-      // pageAclClearance
       [enSource],
-      // validatePageAclForSync span sources
       [enSource],
     ];
     const base = page("page-1", "page", null);
@@ -529,7 +535,6 @@ describe("Wiki CLI sync action", () => {
       kind: "upsert" as const,
       page: page(`client-${i}`, `page-${i}`, null),
     }));
-    // Two chunks (100 + 1) for pages, access, and attachments.
     mocks.allResults = [[], [], [], [], [], []];
     const { args, batch } = actionArgs(operations, {
       revisions: operations.map((operation) => ({ id: operation.page.id as string, revision: 1 })),

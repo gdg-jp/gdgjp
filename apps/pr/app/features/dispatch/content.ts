@@ -1,4 +1,3 @@
-/** The parts of a draft version that delivery needs (pr-x-post's first post). */
 export type DeliverablePost = {
   text: string;
   attachmentKind: "image" | "ogp" | "none";
@@ -40,29 +39,28 @@ export function deliverablePost(content: unknown): DeliverablePost | null {
   };
 }
 
-/** Reasons a draft cannot be approved for delivery (OGP-ON-SHORTLINK, a link with no target). */
+export const NO_TINYURL = "短縮リンクを作るには、設定でキャンペーンを有効化してください";
+
 export function approvalBlockers(
   post: DeliverablePost | null,
-  fallbackUrl: string | null,
-  mediaUrl: string | null = null,
+  setup: { fallbackUrl: string | null; mediaUrl: string | null; tinyurlActive: boolean },
 ): string[] {
   if (!post) return [];
   const out: string[] = [];
-  if (post.attachmentKind === "image" && !mediaUrl)
+  if (post.attachmentKind === "image" && !setup.mediaUrl)
     out.push("画像付きの投稿です。画像を承認する（か、添付する画像の URL を入れる）と承認できます");
   if (post.attachmentKind === "ogp" && !post.ogImage)
     out.push("OGP カードで出す投稿に OGP 画像の URL がありません（OGP-ON-SHORTLINK）");
-  if (post.text.includes("{{shortlink}}") && !post.linkUrl && !fallbackUrl)
+  if (post.text.includes("{{shortlink}}") && !post.linkUrl && !setup.fallbackUrl)
     out.push(
       "短縮リンクの宛先がありません（リンク URL か brief の connpass URL を入れてください）",
     );
+  if (post.text.includes("{{shortlink}}") && !setup.tinyurlActive) out.push(NO_TINYURL);
   return out;
 }
 
-/** The ISO instant sns expects. */
 export const isoAt = (unixSeconds: number) => new Date(unixSeconds * 1000).toISOString();
 
-/** JST wall time for messages, e.g. 12/01 18:00. */
 export function jstLabel(unixSeconds: number): string {
   const d = new Date((unixSeconds + 9 * 3600) * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");

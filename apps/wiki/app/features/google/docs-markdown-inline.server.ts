@@ -1,11 +1,5 @@
 import type { GoogleDocsStructuralElement, GoogleDocsTextStyle } from "./drive.server";
 
-/**
- * Inline-level Google Docs → Markdown conversion: text-run styling, smart chips,
- * embedded/inline objects, and paragraph-style CSS. Block-level assembly
- * (paragraphs, tables, tabs, the document walker) lives in `docs-markdown.server.ts`.
- */
-
 export interface GoogleDocsInlineImage {
   objectId: string;
   sourceUrl: string;
@@ -14,7 +8,7 @@ export interface GoogleDocsInlineImage {
 }
 
 export function escapeMarkdownText(value: string): string {
-  return value.replaceAll("\\", "\\\\").replace(/([*_`\[\]])/g, "\\$1");
+  return value.replace(/([\\*_`\[\]])/g, "\\$1");
 }
 
 export function escapeHtml(value: string): string {

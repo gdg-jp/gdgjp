@@ -100,10 +100,6 @@ export function signCookie(payload: unknown, secret: string): string {
   return `${body}.${signature}`;
 }
 
-/**
- * A gdg-lib v4 dev session (the format `/dev/login` mints): it carries its own
- * claims, so the loopback e2e server never asks the Accounts IdP.
- */
 export function buildSessionCookieValue(user: E2EUser, secret: string, issuer: string): string {
   const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
   return signCookie(
@@ -127,7 +123,6 @@ export function buildSessionCookieValue(user: E2EUser, secret: string, issuer: s
 }
 
 function writeStorageStates(storageDirectory: string, secret: string, issuer: string): void {
-  // Only this gitignored, test-owned directory is removed between retries.
   rmSync(storageDirectory, { recursive: true, force: true });
   mkdirSync(storageDirectory, { recursive: true });
   for (const user of Object.values(USERS)) {
@@ -150,37 +145,19 @@ function writeStorageStates(storageDirectory: string, secret: string, issuer: st
   }
 }
 
-// `d1 migrations apply` reprints the whole migration table after each migration, so its output
-// grows quadratically (1.3 MB at 69 migrations) and overflows execFileSync's 1 MiB default,
-// which kills wrangler mid-run with ENOBUFS.
-const WRANGLER_MAX_BUFFER = 64 * 1024 * 1024;
-
 function runWrangler(args: string[], cwd: string, phase: string): string {
   try {
-    return execFileSync("pnpm", ["exec", "wrangler", ...args], {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: WRANGLER_MAX_BUFFER,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    const printableArgs = args.filter((argument) => !argument.includes("SESSION_SECRET"));
-    // The session secret only ever reaches the cookies, never wrangler, so its output is safe to show.
-    const {
-      code,
-      stdout = "",
-      stderr = "",
-    } = error as {
-      code?: string;
-      stdout?: string;
-      stderr?: string;
-    };
-    const output = `${stdout}\n${stderr}`.trim().split("\n").slice(-40).join("\n");
-    const reason = code ? ` (${code})` : "";
-    fail(
-      phase,
-      `command failed${reason}: pnpm exec wrangler ${printableArgs.join(" ")}\n${output}`,
+    return (
+      execFileSync("pnpm", ["exec", "wrangler", ...args], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", args.includes("--json") ? "pipe" : "inherit", "inherit"],
+      }) ?? ""
     );
+  } catch (error: unknown) {
+    const printableArgs = args.filter((argument) => !argument.includes("SESSION_SECRET"));
+    const reason = error instanceof Error ? error.message : String(error);
+    fail(phase, `command failed: pnpm exec wrangler ${printableArgs.join(" ")}\n${reason}`);
   }
 }
 

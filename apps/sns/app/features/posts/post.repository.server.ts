@@ -58,12 +58,6 @@ export async function getPost(db: D1Database, id: string): Promise<Post | null> 
   return row ? postFromRow(row) : null;
 }
 
-/**
- * Offset-paginated post list for a chapter, optionally filtered to one status.
- * Fetches one extra row so the caller can tell whether another page exists.
- * Unlike {@link listPosts}, this does not exclude `published` posts — the CLI
- * uses it to inspect a chapter's whole schedule, filtering by `status` itself.
- */
 export async function listPostsPage(
   db: D1Database,
   options: { chapterId: number; status?: PostStatus; limit: number; offset: number },
@@ -105,8 +99,8 @@ export type InsertPostRecord = {
   now: string;
 };
 
-export async function insertPost(db: D1Database, record: InsertPostRecord): Promise<void> {
-  await db
+export function insertPostStatement(db: D1Database, record: InsertPostRecord): D1PreparedStatement {
+  return db
     .prepare(
       "INSERT INTO posts (id, chapter_id, x_account_id, text, scheduled_at, condition, status, created_by_user_id, link_preview_url, link_preview_title, link_preview_description, link_preview_image_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -125,8 +119,7 @@ export async function insertPost(db: D1Database, record: InsertPostRecord): Prom
       record.linkPreview.imageUrl,
       record.now,
       record.now,
-    )
-    .run();
+    );
 }
 
 export type UpdatePostFieldsRecord = {
@@ -139,15 +132,14 @@ export type UpdatePostFieldsRecord = {
   now: string;
 };
 
-/** Mirrors the dashboard's save: also clears any prior failure reason. */
-export async function updatePostFields(
+export function updatePostFieldsStatement(
   db: D1Database,
   id: string,
   record: UpdatePostFieldsRecord,
-): Promise<void> {
-  await db
+): D1PreparedStatement {
+  return db
     .prepare(
-      "UPDATE posts SET x_account_id = ?, text = ?, scheduled_at = ?, condition = ?, status = ?, link_preview_url = ?, link_preview_title = ?, link_preview_description = ?, link_preview_image_url = ?, updated_at = ?, failure_reason = NULL WHERE id = ?",
+      "UPDATE posts SET x_account_id = ?, text = ?, scheduled_at = ?, condition = ?, status = ?, link_preview_url = ?, link_preview_title = ?, link_preview_description = ?, link_preview_image_url = ?, updated_at = ?, failure_reason = NULL WHERE id = ? AND status NOT IN ('published', 'posting')",
     )
     .bind(
       record.xAccountId,
@@ -161,11 +153,9 @@ export async function updatePostFields(
       record.linkPreview.imageUrl,
       record.now,
       id,
-    )
-    .run();
+    );
 }
 
-/** Recompute-only status write; never disturbs a `published`/`posting` row. */
 export async function updatePostStatus(
   db: D1Database,
   id: string,
@@ -187,16 +177,38 @@ export async function deletePostRow(db: D1Database, id: string): Promise<number>
   return result.meta.changes;
 }
 
-export async function replacePostMediaTags(
+export type PostEdit = { postId: string; status: string; updatedAt: string };
+
+export const EDIT_APPLIED =
+  "EXISTS (SELECT 1 FROM posts WHERE id = ? AND status = ? AND updated_at = ?)";
+
+export function editAppliedParams(edit: PostEdit): string[] {
+  return [edit.postId, edit.status, edit.updatedAt];
+}
+
+export function replacePostMediaTagsStatements(
   db: D1Database,
-  postId: string,
+  edit: PostEdit,
   tags: { xUserId: string; username: string }[],
-): Promise<void> {
-  await db.prepare("DELETE FROM post_media_tags WHERE post_id = ?").bind(postId).run();
-  for (const tag of tags) {
-    await db
-      .prepare("INSERT INTO post_media_tags (post_id, x_user_id, username) VALUES (?, ?, ?)")
-      .bind(postId, tag.xUserId, tag.username)
-      .run();
-  }
+): D1PreparedStatement[] {
+  return [
+    db
+      .prepare(`DELETE FROM post_media_tags WHERE post_id = ? AND ${EDIT_APPLIED}`)
+      .bind(edit.postId, ...editAppliedParams(edit)),
+    ...tags.map((tag) =>
+      db
+        .prepare(
+          `INSERT INTO post_media_tags (post_id, x_user_id, username) SELECT ?, ?, ? WHERE ${EDIT_APPLIED}`,
+        )
+        .bind(edit.postId, tag.xUserId, tag.username, ...editAppliedParams(edit)),
+    ),
+  ];
+}
+
+export async function listPostTagUsernames(db: D1Database, postId: string): Promise<string[]> {
+  const { results } = await db
+    .prepare("SELECT username FROM post_media_tags WHERE post_id = ? ORDER BY rowid")
+    .bind(postId)
+    .all<{ username: string }>();
+  return results.map((row) => row.username);
 }

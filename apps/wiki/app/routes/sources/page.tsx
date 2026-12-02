@@ -1,5 +1,6 @@
 import { Button } from "@gdgjp/design-system";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { useInterval } from "@gdgjp/gdg-lib/react";
+import { Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Await, useFetcher, useLoaderData, useRevalidator, useSearchParams } from "react-router";
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
@@ -22,7 +23,6 @@ export async function loader({ request, context, params }: LoaderFunctionArgs) {
 export async function action({ request, context, params }: ActionFunctionArgs) {
   const { env } = context.cloudflare;
   const user = await requireUser(request, env);
-  // Registering or changing sources needs the editor role in the space.
   const { space, identity } = await requireSpace(request, env, params.space, "editor");
   const form = await request.formData();
   return handleSourcesAction(env, form, user, identity, space);
@@ -94,12 +94,7 @@ function SourcesContent({
     [sources],
   );
 
-  // Soft-poll while fetches are in flight.
-  useEffect(() => {
-    if (pendingCount === 0) return;
-    const timer = setInterval(() => revalidator.revalidate(), 3000);
-    return () => clearInterval(timer);
-  }, [pendingCount, revalidator]);
+  useInterval(() => revalidator.revalidate(), pendingCount === 0 ? null : 3000);
 
   return (
     <>

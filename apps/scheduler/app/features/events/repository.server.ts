@@ -68,7 +68,8 @@ export async function listEventsForUser(
     .prepare(
       `SELECT e.id, e.title, e.description, e.slot_minutes, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at,
               (SELECT COUNT(*) FROM event_slots s WHERE s.event_id = e.id) AS slot_count,
-              (SELECT COUNT(*) FROM event_participants p WHERE p.event_id = e.id) AS participant_count
+              (SELECT COUNT(*) FROM event_participants p
+               WHERE p.event_id = e.id AND p.deleted_at IS NULL) AS participant_count
        FROM events e
        WHERE e.owner_user_id = ? AND e.deleted_at IS NULL
        ORDER BY e.created_at DESC`,
@@ -89,9 +90,6 @@ export type UpdateEventInput = {
   slots: { dayOfWeek: number; startTime: string }[];
 };
 
-// Returns the updated event + slots, or null if the event is missing or not owned by `ownerUserId`.
-// Slots whose (day, time) match the new set are kept (preserving participant availabilities);
-// the rest are deleted (cascading their availabilities) and new ones are inserted.
 export async function updateEventForOwner(
   db: D1Database,
   id: string,

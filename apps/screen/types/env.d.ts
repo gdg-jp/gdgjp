@@ -9,11 +9,9 @@ declare module "react-router" {
 
 declare global {
   interface Env {
-    /** HMAC key for the RP's signed session + OIDC transaction cookies. */
     RP_SESSION_SECRET: string;
-    /** OAuth client secret issued by the accounts IdP for this RP. */
     IDP_CLIENT_SECRET: string;
-    /** Cloudflare Realtime SFU app secret (Bearer token for rtc.live.cloudflare.com). */
+    STAGING_SLOT?: string;
     REALTIME_APP_TOKEN: string;
   }
 }

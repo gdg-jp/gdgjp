@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  CURRENT_ENCRYPTION_KEY_VERSION,
   decryptRefreshToken,
   encryptRefreshToken,
 } from "~/features/google-workspace/encryption.server";
@@ -181,6 +184,24 @@ describe("encryptRefreshToken / decryptRefreshToken", () => {
     ).rejects.toThrow();
   });
 
+  it("records the current key version and rejects a version with no configured secret", async () => {
+    const { ciphertext, nonce, keyVersion } = await encryptRefreshToken(
+      TEST_ENV,
+      "user-1",
+      "refresh-token-value",
+    );
+    expect(keyVersion).toBe(CURRENT_ENCRYPTION_KEY_VERSION);
+    await expect(
+      decryptRefreshToken(
+        TEST_ENV,
+        "user-1",
+        CURRENT_ENCRYPTION_KEY_VERSION + 1,
+        ciphertext,
+        nonce,
+      ),
+    ).rejects.toThrow(/unsupported Google Workspace encryption key version/);
+  });
+
   it("uses a fresh random nonce per encryption", async () => {
     const a = await encryptRefreshToken(TEST_ENV, "user-1", "token");
     const b = await encryptRefreshToken(TEST_ENV, "user-1", "token");
@@ -212,7 +233,6 @@ describe("workspace OAuth state", () => {
     const result = await consumeWorkspaceOauthState(db, state, "attacker");
     expect(result).toEqual({ ok: false, reason: "session_mismatch" });
 
-    // Single-use: even the rightful session can't retry after the mismatched attempt.
     const retry = await consumeWorkspaceOauthState(db, state, "user-1");
     expect(retry).toEqual({ ok: false, reason: "not_found" });
   });
@@ -364,6 +384,33 @@ describe("reserveTokenVendQuota", () => {
 
     vi.setSystemTime(new Date("2026-01-01T00:05:00.000Z"));
     expect(await reserveTokenVendQuota(db, "gdgagent-svc")).toBe(true);
+  });
+
+  it("admits only the window's max when requests overlap", async () => {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec(`CREATE TABLE "user" (id TEXT PRIMARY KEY);`);
+    raw.exec(
+      readFileSync(
+        new URL("../../../migrations/0021_add_google_workspace_connections.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const statement = (sql: string, params: unknown[] = []) => ({
+      bind: (...next: unknown[]) => statement(sql, next),
+      first: async () => raw.prepare(sql).get(...(params as never[])) ?? null,
+      run: async () => ({
+        meta: { changes: Number(raw.prepare(sql).run(...(params as never[])).changes) },
+      }),
+    });
+    const db = { prepare: (sql: string) => statement(sql) } as unknown as D1Database;
+
+    const results = await Promise.all(
+      Array.from({ length: TOKEN_VEND_RATE_LIMIT_MAX + 5 }, () =>
+        reserveTokenVendQuota(db, "gdgagent-svc"),
+      ),
+    );
+
+    expect(results.filter(Boolean)).toHaveLength(TOKEN_VEND_RATE_LIMIT_MAX);
   });
 });
 

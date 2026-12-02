@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import { classifyChanges } from "./changed-workspaces.mjs";
+
+test("every first-party configured browser suite is selected for complete CI", () => {
+  const expected = [];
+  for (const group of ["apps", "packages"]) {
+    const directory = new URL(`../../${group}/`, import.meta.url);
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || `${group}/${entry.name}` === "apps/learn") continue;
+      const workspace = new URL(`${entry.name}/`, directory);
+      if (!existsSync(new URL("playwright.config.ts", workspace))) continue;
+      const manifest = JSON.parse(readFileSync(new URL("package.json", workspace), "utf8"));
+      assert.ok(manifest.scripts["test:e2e"], manifest.name);
+      expected.push(entry.name);
+      assert.ok(
+        classifyChanges([`${group}/${entry.name}/playwright.config.ts`]).e2e.includes(entry.name),
+      );
+    }
+  }
+  assert.deepEqual(classifyChanges([], { forceAll: true }).e2e.sort(), expected.sort());
+});
 
 test("selects only the directly changed application", () => {
   const result = classifyChanges(["apps/scheduler/migrations/0001_example.sql"]);
@@ -25,6 +45,13 @@ test("selects Pay browser checks for application and harness changes", () => {
   assert.deepEqual(classifyChanges(["apps/pay/app/root.tsx"]).e2e, ["pay"]);
   assert.deepEqual(classifyChanges(["apps/pay/e2e/ui-harness.tsx"]).e2e, ["pay"]);
   assert.deepEqual(classifyChanges(["apps/pay/playwright.config.ts"]).e2e, ["pay"]);
+});
+
+test("runs the UI property dependents' checks without deploying them", () => {
+  const result = classifyChanges(["packages/ui-properties/src/engine.ts"]);
+  assert.deepEqual(result.e2e, ["accounts", "tinyurl", "wiki", "pay", "ost", "screen", "pr"]);
+  assert.ok(result.ci.includes("@gdgjp/ui-properties"));
+  assert.deepEqual(result.deploy, []);
 });
 
 test("propagates gdg-lib changes to every dependent application", () => {
@@ -75,7 +102,7 @@ test("propagates gdg-lib changes to every dependent application", () => {
 test("fans common configuration changes out to every target", () => {
   const result = classifyChanges(["pnpm-lock.yaml"]);
 
-  assert.equal(result.ci.length, 24);
+  assert.equal(result.ci.length, 25);
   assert.equal(result.build.length, 23);
   assert.equal(result.deploy.length, 21);
   assert.equal(result.openapi, true);
@@ -87,13 +114,13 @@ test("treats workflow and detector changes as global for their consumers", () =>
   const detector = classifyChanges([".github/scripts/changed-workspaces.mjs"]);
   const action = classifyChanges([".github/actions/playwright-fonts/action.yml"]);
 
-  assert.equal(ci.ci.length, 24);
+  assert.equal(ci.ci.length, 25);
   assert.equal(ci.deploy.length, 0);
   assert.equal(deploy.ci.length, 0);
   assert.equal(deploy.deploy.length, 21);
-  assert.equal(detector.ci.length, 24);
+  assert.equal(detector.ci.length, 25);
   assert.equal(detector.deploy.length, 21);
-  assert.equal(action.ci.length, 24);
+  assert.equal(action.ci.length, 25);
   assert.equal(action.deploy.length, 0);
 });
 
@@ -132,7 +159,7 @@ test("manual execution selects every CI and deploy target", () => {
   const result = classifyChanges([], { forceAll: true });
 
   assert.equal(result.full, true);
-  assert.equal(result.ci.length, 24);
+  assert.equal(result.ci.length, 25);
   assert.equal(result.deploy.length, 21);
   assert.equal(result.lint, true);
   assert.equal(result.cli, true);
@@ -182,6 +209,7 @@ test("GDG UI changes validate and deploy its consumers", () => {
     "pay",
     "roster",
     "mc",
+    "screen",
     "deck",
     "roulette",
     "pr",
@@ -230,6 +258,100 @@ test("gates the CLI Go job on cli/ changes", () => {
   assert.equal(classifyChanges(["apps/cli/internal/command/wiki.go"]).cli, true);
   assert.equal(classifyChanges(["packages/gdg-lib/src/acl/agent.ts"]).cli, true);
   assert.equal(classifyChanges(["scripts/run-go-ci.mjs"]).cli, true);
+  for (const file of [
+    "apps/tinyurl/app/features/campaigns/campaign-cli-analytics.ts",
+    "apps/wiki/app/features/spaces/shared.ts",
+    "apps/wiki/app/features/jobs/answer.server.ts",
+    "skills",
+  ]) {
+    assert.equal(classifyChanges([file]).cli, true, file);
+  }
   assert.equal(classifyChanges(["docs/operations.md"]).cli, false);
   assert.equal(classifyChanges(["pnpm-lock.yaml"]).cli, true);
+});
+
+test("engineering inputs run real installation and ACL checks in hosted and staged CI", async () => {
+  const { changedSteps } = await import("../../scripts/run-ci.mjs");
+  for (const file of [
+    ".agents/skills/poteto-mode/SKILL.md",
+    ".agents/skills/verify-acl-boundaries/scripts/verify.mjs",
+    ".agents/skills/verify-acl-boundaries/coverage.json",
+    "scripts/pstack.mjs",
+    "packages/gdg-lib/src/acl/core.ts",
+    "tsconfig.node-scripts.json",
+  ]) {
+    assert.equal(classifyChanges([file]).engineering, true, file);
+    const steps = changedSteps("full", [file]);
+    assert.ok(
+      steps.some(([, command]) => command === "node scripts/pstack.mjs doctor"),
+      file,
+    );
+    assert.ok(
+      steps.some(([, command]) =>
+        command.endsWith("verify-acl-boundaries/scripts/verify.mjs --mutation-proof"),
+      ),
+      file,
+    );
+  }
+  assert.equal(classifyChanges(["docs/operations.md"]).engineering, false);
+});
+
+test("affected executor and detector edits run their staged behavioral tests", async () => {
+  const { changedSteps } = await import("../../scripts/run-ci.mjs");
+  for (const name of ["run-affected", "changed-workspaces"]) {
+    const steps = changedSteps("full", [`.github/scripts/${name}.mjs`]);
+    const command = steps.find(([step]) => step === "test:scripts")?.[1];
+    assert.ok(command?.includes(`.github/scripts/${name}.test.mjs`), name);
+  }
+});
+
+test("CI runner and pstack edits select their own regression coverage", async () => {
+  const { changedSteps } = await import("../../scripts/run-ci.mjs");
+  for (const [file, expected] of [
+    ["scripts/run-ci.mjs", ".github/scripts/changed-workspaces.test.mjs"],
+    ["scripts/pstack.mjs", ".github/scripts/pstack.test.mjs"],
+  ]) {
+    assert.equal(classifyChanges([file]).scriptTests, true, file);
+    const command = changedSteps("full", [file]).find(([step]) => step === "test:scripts")?.[1];
+    assert.ok(command?.includes(expected), file);
+  }
+});
+
+test("staged unit tests run the test script of each changed workspace", async () => {
+  const { changedSteps } = await import("../../scripts/run-ci.mjs");
+  const names = changedSteps("staged", [
+    "apps/live-checkin/app/page.tsx",
+    "apps/wiki/app/root.tsx",
+  ]).map(([step]) => step);
+  assert.ok(names.includes("test:@gdgjp/live-checkin"));
+  assert.ok(names.includes("test:@gdgjp/wiki"));
+});
+
+test("selects mutation testing for the projects whose files changed", () => {
+  assert.deepEqual(classifyChanges(["packages/gdg-lib/src/auth/rp.ts"]).mutation, [
+    "packages/gdg-lib",
+  ]);
+  assert.deepEqual(classifyChanges(["apps/accounts/mutator.accepted.json"]).mutation, [
+    "apps/accounts",
+  ]);
+  assert.deepEqual(
+    classifyChanges(["apps/accounts/app/features/oauth/rp-session.server.ts", "packages/gdg-lib/x"])
+      .mutation,
+    ["packages/gdg-lib", "apps/accounts"],
+  );
+  assert.deepEqual(classifyChanges(["scripts/run-mutation.mjs"]).mutation, [
+    "packages/gdg-lib",
+    "apps/accounts",
+  ]);
+  assert.equal(classifyChanges(["scripts/run-mutation.mjs"]).scriptTests, true);
+  assert.deepEqual(classifyChanges(["apps/wiki/app/root.tsx"]).mutation, []);
+  assert.deepEqual(classifyChanges(["pnpm-lock.yaml"]).mutation, []);
+  assert.deepEqual(
+    classifyChanges(["apps/accounts-oidc-client-demo/src/auth/oidc.ts"]).mutation,
+    [],
+  );
+  assert.deepEqual(classifyChanges([], { forceAll: true }).mutation, [
+    "packages/gdg-lib",
+    "apps/accounts",
+  ]);
 });

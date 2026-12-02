@@ -1,7 +1,7 @@
 import type { CheckResult } from "@skills/pr-playbook/scripts/checks/index.mjs";
 import type { Draft, DraftReview, DraftVersion } from "./draft";
 import type { DraftKind } from "./draft-kinds";
-import type { DraftStatus } from "./state-machine";
+import type { DraftStatus, UnapprovedStatus } from "./state-machine";
 
 type DraftRow = {
   id: number;
@@ -16,7 +16,7 @@ type DraftRow = {
   reviewed_by: string | null;
   approved_by: string | null;
   approved_at: number | null;
-  dispatch_media_url?: string | null;
+  approved_version: number | null;
   created_at: number;
   updated_at: number;
 };
@@ -34,7 +34,7 @@ const toDraft = (r: DraftRow): Draft => ({
   reviewedBy: r.reviewed_by,
   approvedBy: r.approved_by,
   approvedAt: r.approved_at,
-  dispatchMediaUrl: r.dispatch_media_url ?? null,
+  approvedVersion: r.approved_version,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -49,6 +49,7 @@ type VersionRow = {
   content: string;
   playbook_version: string;
   check_results: string;
+  media_url: string | null;
   created_at: number;
 };
 
@@ -62,6 +63,7 @@ const toVersion = (r: VersionRow): DraftVersion => ({
   content: JSON.parse(r.content),
   playbookVersion: r.playbook_version,
   checkResults: JSON.parse(r.check_results),
+  mediaUrl: r.media_url,
   createdAt: r.created_at,
 });
 
@@ -103,10 +105,6 @@ export async function createDraft(
   return id;
 }
 
-/**
- * Append a version (never UPDATE content) and move the draft to `status`. The schedule item
- * follows when `itemStatus` is given.
- */
 export async function appendVersion(
   db: D1Database,
   draftId: number,
@@ -117,15 +115,17 @@ export async function appendVersion(
     content: unknown;
     playbookVersion: string;
     checkResults: CheckResult[];
-    status: DraftStatus;
+    status: UnapprovedStatus;
     itemStatus?: string | null;
   },
 ): Promise<number> {
-  const [inserted] = await db.batch<{ version: number }>([
+  return saveVersion(
+    db,
     db
       .prepare(
-        `INSERT INTO draft_versions (draft_id, version, author, user_id, job_id, content, playbook_version, check_results)
-         VALUES (?, (SELECT COALESCE(MAX(version), 0) + 1 FROM draft_versions WHERE draft_id = ?), ?, ?, ?, ?, ?, ?)
+        `INSERT INTO draft_versions (draft_id, version, author, user_id, job_id, content, playbook_version, check_results, media_url)
+         VALUES (?, (SELECT COALESCE(MAX(version), 0) + 1 FROM draft_versions WHERE draft_id = ?), ?, ?, ?, ?, ?, ?,
+           (SELECT media_url FROM draft_versions WHERE draft_id = ? ORDER BY version DESC LIMIT 1))
          RETURNING version`,
       )
       .bind(
@@ -137,16 +137,54 @@ export async function appendVersion(
         JSON.stringify(input.content),
         input.playbookVersion,
         JSON.stringify(input.checkResults),
+        draftId,
       ),
+    draftId,
+    input,
+  );
+}
+
+export async function appendMediaVersion(
+  db: D1Database,
+  draftId: number,
+  input: {
+    userId: string;
+    mediaUrl: string | null;
+    status: UnapprovedStatus;
+    itemStatus: string;
+  },
+): Promise<number> {
+  return saveVersion(
+    db,
+    db
+      .prepare(
+        `INSERT INTO draft_versions (draft_id, version, author, user_id, job_id, content, playbook_version, check_results, media_url)
+         SELECT draft_id, version + 1, 'human', ?, NULL, content, playbook_version, check_results, ?
+         FROM draft_versions WHERE draft_id = ? ORDER BY version DESC LIMIT 1
+         RETURNING version`,
+      )
+      .bind(input.userId, input.mediaUrl, draftId),
+    draftId,
+    input,
+  );
+}
+
+async function saveVersion(
+  db: D1Database,
+  insert: D1PreparedStatement,
+  draftId: number,
+  input: { status: UnapprovedStatus; itemStatus?: string | null },
+): Promise<number> {
+  const [inserted] = await db.batch<{ version: number }>([
+    insert,
     db
       .prepare(
         `UPDATE drafts SET current_version = (SELECT MAX(version) FROM draft_versions WHERE draft_id = ?),
            status = ?, review_requested_at = CASE WHEN ? = 'in_review' THEN unixepoch() ELSE review_requested_at END,
-           approved_by = CASE WHEN ? = 'approved' THEN approved_by ELSE NULL END,
-           approved_at = CASE WHEN ? = 'approved' THEN approved_at ELSE NULL END,
+           approved_by = NULL, approved_at = NULL, approved_version = NULL,
            updated_at = unixepoch() WHERE id = ?`,
       )
-      .bind(draftId, input.status, input.status, input.status, input.status, draftId),
+      .bind(draftId, input.status, input.status, draftId),
     ...(input.itemStatus
       ? [
           db
@@ -229,21 +267,43 @@ export async function latestVersion(db: D1Database, draftId: number): Promise<Dr
   return row ? toVersion(row) : null;
 }
 
+export async function getVersion(
+  db: D1Database,
+  draftId: number,
+  version: number,
+): Promise<DraftVersion | null> {
+  const row = await db
+    .prepare("SELECT * FROM draft_versions WHERE draft_id = ? AND version = ?")
+    .bind(draftId, version)
+    .first<VersionRow>();
+  return row ? toVersion(row) : null;
+}
+
+export async function approvedContent(
+  db: D1Database,
+  draft: Pick<Draft, "id" | "approvedVersion">,
+): Promise<unknown> {
+  if (draft.approvedVersion === null) return null;
+  return (await getVersion(db, draft.id, draft.approvedVersion))?.content ?? null;
+}
+
 export async function setDraftStatus(
   db: D1Database,
   draftId: number,
-  from: DraftStatus,
+  seen: { status: DraftStatus; version: number },
   to: DraftStatus,
   itemStatus: string,
   by: { reviewedBy?: string; approvedBy?: string },
 ): Promise<boolean> {
+  const approvedVersion = to === "approved" ? seen.version : null;
   const results = await db.batch([
     db
       .prepare(
         `UPDATE drafts SET status = ?, reviewed_by = COALESCE(?, reviewed_by), reviewed_at = CASE WHEN ? IS NULL THEN reviewed_at ELSE unixepoch() END,
            approved_by = COALESCE(?, approved_by), approved_at = CASE WHEN ? IS NULL THEN approved_at ELSE unixepoch() END,
+           approved_version = COALESCE(?, approved_version),
            updated_at = unixepoch()
-         WHERE id = ? AND status = ?`,
+         WHERE id = ? AND status = ? AND current_version = ?`,
       )
       .bind(
         to,
@@ -251,16 +311,18 @@ export async function setDraftStatus(
         by.reviewedBy ?? null,
         by.approvedBy ?? null,
         by.approvedBy ?? null,
+        approvedVersion,
         draftId,
-        from,
+        seen.status,
+        seen.version,
       ),
     db
       .prepare(
         `UPDATE schedule_items SET status = ?, updated_at = unixepoch()
-         WHERE id = (SELECT schedule_item_id FROM drafts WHERE id = ? AND status = ?)
+         WHERE id = (SELECT schedule_item_id FROM drafts WHERE id = ? AND status = ? AND current_version = ?)
            AND status NOT IN ('dispatching','scheduled','done')`,
       )
-      .bind(itemStatus, draftId, to),
+      .bind(itemStatus, draftId, to, seen.version),
   ]);
   return (results[0]?.meta.changes ?? 0) > 0;
 }
@@ -318,13 +380,5 @@ export async function updateDraftPeople(
       "UPDATE drafts SET assignee_user_id = ?, reviewer_user_id = ?, updated_at = unixepoch() WHERE id = ?",
     )
     .bind(people.assigneeUserId, people.reviewerUserId, draftId)
-    .run();
-}
-
-/** The image a person attached for delivery (sent to sns with the post). */
-export async function setDispatchMedia(db: D1Database, draftId: number, url: string | null) {
-  await db
-    .prepare("UPDATE drafts SET dispatch_media_url = ?, updated_at = unixepoch() WHERE id = ?")
-    .bind(url, draftId)
     .run();
 }

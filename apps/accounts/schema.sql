@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS "jwks" (
   "privateKey" TEXT NOT NULL,
   "createdAt" TEXT NOT NULL,
   "expiresAt" TEXT
-);
+, "alg" TEXT, "crv" TEXT);
 CREATE TABLE IF NOT EXISTS "oauthClient" (
   "id" TEXT NOT NULL PRIMARY KEY,
   "clientId" TEXT NOT NULL UNIQUE,
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS "oauthClient" (
   "requirePKCE" INTEGER,
   "referenceId" TEXT,
   "metadata" TEXT
-);
+, "clientDiscoveryId" TEXT, "clientCredentialsScopes" TEXT, "backchannelLogoutUri" TEXT, "backchannelLogoutSessionRequired" INTEGER, "applicationType" TEXT, "jwks" TEXT, "jwksUri" TEXT, "dpopBoundAccessTokens" INTEGER DEFAULT 0);
 CREATE INDEX "oauthClient_userId_idx" ON "oauthClient" ("userId");
 CREATE TABLE IF NOT EXISTS "oauthRefreshToken" (
   "id" TEXT NOT NULL PRIMARY KEY,
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS "oauthRefreshToken" (
   "revoked" TEXT,
   "authTime" TEXT,
   "scopes" TEXT NOT NULL
-);
+, "authorizationCodeId" TEXT, "resources" TEXT, "requestedUserInfoClaims" TEXT, "rotatedAt" TEXT, "rotationReplayResponse" TEXT, "rotationReplayExpiresAt" TEXT, "confirmation" TEXT);
 CREATE INDEX "oauthRefreshToken_clientId_idx" ON "oauthRefreshToken" ("clientId");
 CREATE INDEX "oauthRefreshToken_sessionId_idx" ON "oauthRefreshToken" ("sessionId");
 CREATE INDEX "oauthRefreshToken_userId_idx" ON "oauthRefreshToken" ("userId");
@@ -139,7 +139,7 @@ CREATE TABLE IF NOT EXISTS "oauthAccessToken" (
   "expiresAt" TEXT NOT NULL,
   "createdAt" TEXT NOT NULL,
   "scopes" TEXT NOT NULL
-);
+, "authorizationCodeId" TEXT, "resources" TEXT, "requestedUserInfoClaims" TEXT, "revoked" TEXT, "confirmation" TEXT);
 CREATE INDEX "oauthAccessToken_clientId_idx" ON "oauthAccessToken" ("clientId");
 CREATE INDEX "oauthAccessToken_sessionId_idx" ON "oauthAccessToken" ("sessionId");
 CREATE INDEX "oauthAccessToken_userId_idx" ON "oauthAccessToken" ("userId");
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS "oauthConsent" (
   "scopes" TEXT NOT NULL,
   "createdAt" TEXT NOT NULL,
   "updatedAt" TEXT NOT NULL
-);
+, "resources" TEXT, "requestedUserInfoClaims" TEXT);
 CREATE INDEX "oauthConsent_clientId_idx" ON "oauthConsent" ("clientId");
 CREATE INDEX "oauthConsent_userId_idx" ON "oauthConsent" ("userId");
 CREATE TRIGGER disable_owned_oauth_clients_after_membership_delete
@@ -271,17 +271,163 @@ CREATE TABLE chapter_invite_chapters (
   PRIMARY KEY (invite_id, chapter_id)
 );
 CREATE INDEX idx_chapter_invite_chapters_chapter ON chapter_invite_chapters(chapter_id);
+CREATE INDEX "oauthRefreshToken_authorizationCodeId_idx" ON "oauthRefreshToken" ("authorizationCodeId");
+CREATE INDEX "oauthAccessToken_authorizationCodeId_idx" ON "oauthAccessToken" ("authorizationCodeId");
+CREATE TABLE IF NOT EXISTS "oauthResource" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "identifier" TEXT NOT NULL UNIQUE,
+  "name" TEXT NOT NULL,
+  "accessTokenTtl" INTEGER,
+  "refreshTokenTtl" INTEGER,
+  "signingAlgorithm" TEXT,
+  "signingKeyId" TEXT,
+  "allowedScopes" TEXT,
+  "customClaims" TEXT,
+  "dpopBoundAccessTokensRequired" INTEGER DEFAULT 0,
+  "disabled" INTEGER DEFAULT 0,
+  "createdAt" TEXT,
+  "updatedAt" TEXT,
+  "policyVersion" INTEGER DEFAULT 1,
+  "metadata" TEXT
+);
+CREATE TABLE IF NOT EXISTS "oauthClientResource" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "clientId" TEXT NOT NULL REFERENCES "oauthClient" ("clientId") ON DELETE CASCADE,
+  "resourceId" TEXT NOT NULL REFERENCES "oauthResource" ("identifier") ON DELETE CASCADE,
+  "metadata" TEXT,
+  "createdAt" TEXT
+);
+CREATE INDEX "oauthClientResource_clientId_idx" ON "oauthClientResource" ("clientId");
+CREATE INDEX "oauthClientResource_resourceId_idx" ON "oauthClientResource" ("resourceId");
+CREATE UNIQUE INDEX "oauthClientResource_clientId_resourceId_uidx"
+  ON "oauthClientResource" ("clientId", "resourceId");
+CREATE TABLE IF NOT EXISTS "oauthClientAssertion" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "expiresAt" TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "developerClientGrantCode" (
+  "authorizationCodeId" TEXT NOT NULL PRIMARY KEY,
+  "userId" TEXT NOT NULL REFERENCES "user" ("id") ON DELETE CASCADE,
+  "clientId" TEXT NOT NULL REFERENCES "oauthClient" ("clientId") ON DELETE CASCADE,
+  "createdAt" TEXT NOT NULL
+);
+CREATE INDEX "developerClientGrantCode_user_client_idx"
+  ON "developerClientGrantCode" ("userId", "clientId");
+CREATE TRIGGER developer_client_access_token_requires_consent
+BEFORE INSERT ON "oauthAccessToken"
+WHEN NEW."userId" IS NOT NULL
+  AND NEW."clientId" IN (SELECT "clientId" FROM "oauthClient" WHERE "userId" IS NOT NULL)
+  AND (
+    NOT EXISTS (
+      SELECT 1 FROM "oauthConsent"
+      WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+    )
+    OR NOT EXISTS (
+      SELECT 1 FROM "developerClientGrantCode"
+      WHERE "authorizationCodeId" = NEW."authorizationCodeId"
+        AND "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+    )
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'developer client token without consent');
+END;
+CREATE TRIGGER developer_client_refresh_token_requires_consent
+BEFORE INSERT ON "oauthRefreshToken"
+WHEN NEW."clientId" IN (SELECT "clientId" FROM "oauthClient" WHERE "userId" IS NOT NULL)
+  AND (
+    NEW."resources" IS NOT NULL
+    OR NOT EXISTS (
+      SELECT 1 FROM "oauthConsent"
+      WHERE "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+    )
+    OR NOT EXISTS (
+      SELECT 1 FROM "developerClientGrantCode"
+      WHERE "authorizationCodeId" = NEW."authorizationCodeId"
+        AND "userId" = NEW."userId" AND "clientId" = NEW."clientId"
+    )
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'developer client token without consent');
+END;
+CREATE TRIGGER developer_client_consent_removal_revokes_grant
+AFTER DELETE ON "oauthConsent"
+WHEN OLD."userId" IS NOT NULL
+  AND OLD."clientId" IN (SELECT "clientId" FROM "oauthClient" WHERE "userId" IS NOT NULL)
+  AND NOT EXISTS (
+    SELECT 1 FROM "oauthConsent"
+    WHERE "userId" = OLD."userId" AND "clientId" = OLD."clientId"
+  )
+BEGIN
+  DELETE FROM "verification"
+  WHERE CASE WHEN json_valid("value") THEN
+    json_extract("value", '$.type') = 'authorization_code'
+    AND json_extract("value", '$.userId') = OLD."userId"
+    AND json_extract("value", '$.query.client_id') = OLD."clientId"
+  ELSE 0 END;
+  DELETE FROM "oauthAccessToken"
+  WHERE "userId" = OLD."userId" AND "clientId" = OLD."clientId";
+  DELETE FROM "oauthRefreshToken"
+  WHERE "userId" = OLD."userId" AND "clientId" = OLD."clientId";
+  DELETE FROM "developerClientGrantCode"
+  WHERE "userId" = OLD."userId" AND "clientId" = OLD."clientId";
+END;
 CREATE TRIGGER session_end_revokes_oauth_tokens
 BEFORE DELETE ON "session"
 BEGIN
   DELETE FROM "oauthAccessToken"
   WHERE "sessionId" = OLD."id"
     AND "clientId" NOT IN (
-      SELECT "clientId" FROM "oauthClient" WHERE "grantTypes" LIKE '%device_code%'
+      SELECT "clientId" FROM "oauthClient"
+      WHERE "grantTypes" LIKE '%device_code%' OR "userId" IS NOT NULL
     );
   DELETE FROM "oauthRefreshToken"
   WHERE "sessionId" = OLD."id"
     AND "clientId" NOT IN (
-      SELECT "clientId" FROM "oauthClient" WHERE "grantTypes" LIKE '%device_code%'
+      SELECT "clientId" FROM "oauthClient"
+      WHERE "grantTypes" LIKE '%device_code%' OR "userId" IS NOT NULL
     );
+END;
+CREATE TRIGGER developer_client_code_records_grant
+AFTER INSERT ON "verification"
+WHEN CASE WHEN json_valid(NEW."value") THEN
+  json_extract(NEW."value", '$.type') = 'authorization_code'
+  AND json_extract(NEW."value", '$.query.client_id') IN (
+    SELECT "clientId" FROM "oauthClient"
+    WHERE "userId" IS NOT NULL AND COALESCE("disabled", 0) = 0
+  )
+  AND CASE json_type(NEW."value", '$.resource')
+    WHEN 'array' THEN json_array_length(NEW."value", '$.resource') = 0
+    WHEN 'null' THEN 1
+    ELSE json_type(NEW."value", '$.resource') IS NULL
+  END
+  AND json_type(NEW."value", '$.query.resource') IS NULL
+  AND EXISTS (
+    SELECT 1 FROM "oauthConsent"
+    WHERE "userId" = json_extract(NEW."value", '$.userId')
+      AND "clientId" = json_extract(NEW."value", '$.query.client_id')
+  )
+ELSE 0 END
+BEGIN
+  INSERT OR IGNORE INTO "developerClientGrantCode"
+    ("authorizationCodeId", "userId", "clientId", "createdAt")
+  VALUES (
+    NEW."identifier",
+    json_extract(NEW."value", '$.userId'),
+    json_extract(NEW."value", '$.query.client_id'),
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  );
+END;
+CREATE TRIGGER developer_client_revocation_purges_grants
+AFTER UPDATE OF "disabled", "scopes" ON "oauthClient"
+WHEN NEW."userId" IS NOT NULL
+  AND (NEW."disabled" = 1 OR NEW."scopes" IS NOT OLD."scopes")
+BEGIN
+  DELETE FROM "verification"
+  WHERE CASE WHEN json_valid("value") THEN
+    json_extract("value", '$.type') = 'authorization_code'
+    AND json_extract("value", '$.query.client_id') = NEW."clientId"
+  ELSE 0 END;
+  DELETE FROM "oauthAccessToken" WHERE "clientId" = NEW."clientId";
+  DELETE FROM "oauthRefreshToken" WHERE "clientId" = NEW."clientId";
+  DELETE FROM "developerClientGrantCode" WHERE "clientId" = NEW."clientId";
 END;

@@ -12,6 +12,7 @@ import {
   updatePermissionRole,
 } from "~/features/links/link-permissions.repository";
 import {
+  type PrLinkOrigin,
   deleteLink,
   createLink as repoCreateLink,
   updateLink as repoUpdateLink,
@@ -35,7 +36,6 @@ export type LinkServiceDependencies = {
 export type LinkServiceActor = {
   user: AuthUser;
   chapters: UserChapter[];
-  /** Dashboard selection or the CLI's explicitly requested chapter. */
   selectedChapterId: number | null;
 };
 
@@ -238,6 +238,7 @@ export async function createLinkWithExtras(
   deps: LinkServiceDependencies,
   actor: LinkServiceActor,
   rawInput: unknown,
+  prOrigin?: PrLinkOrigin,
 ): Promise<{ ok: true; link: Link } | FeatureFailure> {
   const inputResult = parseCreateLinkInput(rawInput);
   if (!inputResult.ok) return inputResult;
@@ -356,6 +357,7 @@ export async function createLinkWithExtras(
     campaignChannelId,
     folderId,
     visibility: input.visibility,
+    prOrigin,
   };
 
   async function createOnce(slug: string) {
@@ -420,8 +422,6 @@ export async function updateLinkWithExtras(
   let replacementShares: ValidatedShare[] | undefined;
   let commentBody: string | undefined;
 
-  // Validate before changing the link itself so an invalid replacement does
-  // not leave a partially-applied PATCH behind.
   if (patch.shares !== undefined) {
     const shareValidation = validateShares(patch.shares);
     if (!shareValidation.ok) return shareValidation;
@@ -532,8 +532,6 @@ export async function updateLinkWithExtras(
     });
   }
 
-  // PATCH shares has replacement semantics: when present, this complete list
-  // atomically becomes the link's permission set. Omitting it preserves shares.
   if (replacementShares !== undefined) {
     await replaceLinkPermissions(deps.db, id, replacementShares);
   }

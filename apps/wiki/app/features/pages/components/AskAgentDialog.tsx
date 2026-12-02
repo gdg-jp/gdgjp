@@ -7,14 +7,10 @@ import {
   FormField,
   Textarea,
 } from "@gdgjp/design-system";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFetcher } from "react-router";
 
-/**
- * Agent pages are read-only for people; this is how they get changed. The request is added
- * to the space's next synthesize job and the requester is notified when it was handled.
- */
 export function AskAgentDialog({
   open,
   onOpenChange,
@@ -27,9 +23,11 @@ export function AskAgentDialog({
   const [text, setText] = useState("");
   const sent = fetcher.state === "idle" && fetcher.data?.ok === true;
 
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (!open) setText("");
-  }, [open]);
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

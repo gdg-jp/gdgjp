@@ -1,5 +1,6 @@
+import { useValueChange } from "@gdgjp/gdg-lib/react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useFetcher } from "react-router";
 import { AnimatedCount } from "~/components/motion";
 import { listItem, tapSubtle, transitions } from "~/components/motion-presets";
@@ -49,28 +50,27 @@ export default function LayoutEditor({ loaderData }: Route.ComponentProps) {
 
   const [desks, setDesks] = useState<Desk[]>(state.desks);
   const draggingRef = useRef(false);
-  useEffect(() => {
-    if (!draggingRef.current) setDesks(state.desks);
-  }, [state.desks]);
+  useValueChange(state.desks, (next) => {
+    if (!draggingRef.current) setDesks(next);
+  });
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ width: 960, height: 600 });
-  useEffect(() => {
-    const el = wrapRef.current;
+  const measure = useCallback((el: HTMLDivElement | null) => {
+    wrapRef.current = el;
     if (!el) return;
     const update = () => setViewport({ width: el.clientWidth, height: el.clientHeight });
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      wrapRef.current = null;
+    };
   }, []);
 
   const world = useMemo(() => (desks.length > 0 ? boundingBox(desks) : DEFAULT_WORLD), [desks]);
   const liveT = useMemo(() => fitTransform(world, viewport), [world, viewport]);
-  // While a desk is being dragged/resized/rotated, the transform is frozen at
-  // its pre-gesture value — otherwise every in-flight size/rotation change
-  // reshapes the bounding box, which rescales and re-centers every desk
-  // (including the one under the pointer) mid-gesture.
   const [frozenT, setFrozenT] = useState<Transform | null>(null);
   const t = frozenT ?? liveT;
 
@@ -129,7 +129,6 @@ export default function LayoutEditor({ loaderData }: Route.ComponentProps) {
     );
   }
 
-  // Resize / rotate via raw pointer math (Motion drag only handles position).
   function startHandle(e: React.PointerEvent, desk: Desk, mode: "resize" | "rotate") {
     e.preventDefault();
     e.stopPropagation();
@@ -141,8 +140,6 @@ export default function LayoutEditor({ loaderData }: Route.ComponentProps) {
     const start = { ...desk };
     const startX = e.clientX;
     const startY = e.clientY;
-    // Pointer coords arrive in viewport space; the canvas transform is
-    // relative to the wrapper's own box, so subtract its offset first.
     const toLocal = (ev: { clientX: number; clientY: number }) => ({
       x: ev.clientX - rect.left,
       y: ev.clientY - rect.top,
@@ -151,8 +148,6 @@ export default function LayoutEditor({ loaderData }: Route.ComponentProps) {
       x: (start.x + start.width / 2) * tr.scale + tr.offsetX,
       y: (start.y + start.height / 2) * tr.scale + tr.offsetY,
     };
-    // Rotate relative to the angle at grab time, so the handle doesn't jump
-    // to an absolute angle and stays under the cursor.
     const startAngle = angleFromCenter(center, toLocal(e));
     const latest = { ...start };
 
@@ -218,7 +213,7 @@ export default function LayoutEditor({ loaderData }: Route.ComponentProps) {
       </div>
 
       <div
-        ref={wrapRef}
+        ref={measure}
         className="relative h-[60vh] overflow-hidden rounded-[1.5rem] border-2 border-black bg-white"
       >
         <AnimatePresence initial={false}>

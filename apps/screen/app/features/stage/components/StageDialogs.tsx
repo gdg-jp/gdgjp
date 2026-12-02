@@ -21,8 +21,9 @@ import {
   ToggleGroupItem,
   toast,
 } from "@gdgjp/design-system";
-import { type ReactNode, useEffect, useState } from "react";
-import { Form, useFetcher } from "react-router";
+import { useClientValue } from "@gdgjp/gdg-lib/react";
+import { type ReactNode, useState } from "react";
+import { Form, useFetcher, useSubmit } from "react-router";
 import { Help } from "~/components/Help";
 import {
   Brush,
@@ -57,14 +58,13 @@ export function CreateStageDialog({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [id, setId] = useState("");
   const [slots, setSlots] = useState("2");
-  const [origin, setOrigin] = useState("");
-  // The id the last rejected submit used, so its error clears once the id changes.
+  const origin = useClientValue(() => window.location.origin, "");
   const [submitted, setSubmitted] = useState("");
   const fetcher = useFetcher<{ ok: false; error: string }>();
-  useEffect(() => {
-    if (open) setId(generateStageId());
-  }, [open]);
-  useEffect(() => setOrigin(window.location.origin), []);
+  const changeOpen = (next: boolean) => {
+    if (next) setId(generateStageId());
+    setOpen(next);
+  };
   const valid = isStageId(id);
   const idError = !id
     ? "ID を入力してください"
@@ -74,7 +74,7 @@ export function CreateStageDialog({ trigger }: { trigger: ReactNode }) {
         ? "この ID はすでに使われています"
         : undefined;
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="sc-dialog" aria-describedby={undefined}>
         <DialogTitle>ステージを作成</DialogTitle>
@@ -151,8 +151,7 @@ export function ObsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const fetcher = useFetcher();
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
+  const origin = useClientValue(() => window.location.origin, "");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sc-dialog sc-obs" aria-describedby={undefined}>
@@ -230,7 +229,6 @@ export function ObsDialog({
   );
 }
 
-/** Wrap a trigger so it asks before acting. */
 export function ConfirmButton({
   title,
   body,
@@ -306,16 +304,11 @@ function RenameDialog({
   );
 }
 
-/**
- * The [⋯] menu: copy invite link, OBS URLs, rename, (reset), delete. The invite link is the
- * stage id, so it cannot be reissued.
- * `onReset` is only offered inside the control room.
- */
 export function StageMenu({ stage, onReset }: { stage: StageAccess; onReset?: () => void }) {
   const [obs, setObs] = useState(false);
   const [rename, setRename] = useState(false);
   const [confirm, setConfirm] = useState<"delete" | "reset" | null>(null);
-  const fetcher = useFetcher();
+  const submit = useSubmit();
   return (
     <>
       <DropdownMenu>
@@ -372,7 +365,7 @@ export function StageMenu({ stage, onReset }: { stage: StageAccess; onReset?: ()
                 setConfirm(null);
                 if (which === "reset") onReset?.();
                 else
-                  fetcher.submit(
+                  submit(
                     { intent: "delete", stageId: stage.id },
                     { method: "post", action: "/api/stages" },
                   );

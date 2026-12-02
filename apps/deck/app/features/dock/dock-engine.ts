@@ -1,12 +1,4 @@
-/**
- * The OBS custom dock's engine: one obs-websocket connection to the local OBS
- * and one socket to the deck's room on deck.gdgs.jp.
- *
- * - Keeps an ObsState (full read on connect and after structural changes,
- *   patched from events) and sends it to the room, throttled.
- * - Runs the steps the room sends, one run at a time, and reports the result.
- */
-
+import { delay } from "@gdgjp/gdg-lib/timing";
 import type { Step } from "~/features/deck/model";
 import { ObsClient, type ObsStatus } from "~/features/obs/obs-client";
 import { BASE_REQUESTS, applyEvent, readBase, readDetails } from "~/features/obs/obs-events";
@@ -36,8 +28,6 @@ export type DockSnapshot = {
 
 const PUSH_THROTTLE_MS = 100;
 const REFRESH_DEBOUNCE_MS = 300;
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class DockEngine {
   private snapshot: DockSnapshot = {
@@ -104,7 +94,6 @@ export class DockEngine {
     this.obs.stop();
   }
 
-  /** Settings changed: reconnect to OBS. */
   reconnectObs() {
     this.obs.restart();
   }
@@ -118,8 +107,6 @@ export class DockEngine {
     this.update({ state });
     this.schedulePush();
   }
-
-  // ─── room ────────────────────────────────────────────────────────────────
 
   private onRoom(msg: ToDockMessage) {
     switch (msg.type) {
@@ -160,7 +147,7 @@ export class DockEngine {
     try {
       for (const step of steps) {
         if (step.type === "wait") {
-          await sleep(step.ms);
+          await delay(step.ms);
           continue;
         }
         const requests = toRequests(step.action, {
@@ -178,8 +165,6 @@ export class DockEngine {
       this.sendRoom({ type: "result", runId, ok: false, error });
     }
   }
-
-  // ─── OBS ─────────────────────────────────────────────────────────────────
 
   private onObsEvent(type: string, data: Record<string, unknown>) {
     const effect = applyEvent(this.snapshot.state, type, data, Date.now());
@@ -206,12 +191,9 @@ export class DockEngine {
           },
         });
       }
-    } catch {
-      // gone or not a media input
-    }
+    } catch {}
   }
 
-  /** Re-reads everything from OBS (two request batches). */
   refresh(): Promise<void> {
     if (this.refreshing) return this.refreshing;
     this.refreshing = (async () => {
@@ -220,7 +202,6 @@ export class DockEngine {
         const details = await this.obs.batch(base.detailRequests);
         this.setState(readDetails(base.state, base.detailRequests, details));
       } catch {
-        // disconnected mid-read; the next Identified reads again
       } finally {
         this.refreshing = null;
       }

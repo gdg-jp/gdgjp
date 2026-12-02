@@ -17,7 +17,7 @@ export async function action({ request, context }: Route.ActionArgs) {
   const row = await context.cloudflare.env.DB.prepare(
     `SELECT refreshId, scopes
      FROM oauthAccessToken
-     WHERE token = ? AND clientId = ? AND expiresAt > ?
+     WHERE token = ? AND clientId = ? AND expiresAt > ? AND revoked IS NULL
      LIMIT 1`,
   )
     .bind(tokenHash, CLI_CLIENT_ID, new Date().toISOString())
@@ -41,7 +41,6 @@ function bearerToken(request: Request): string | null {
   return match?.[1] ?? null;
 }
 
-/** Better Auth stores OAuth access tokens as unpadded base64url SHA-256 hashes. */
 async function hashAccessToken(token: string): Promise<string> {
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)),

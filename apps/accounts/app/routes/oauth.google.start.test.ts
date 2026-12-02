@@ -75,11 +75,41 @@ describe("Google OAuth start", () => {
     await vi.advanceTimersByTimeAsync(AUTH_HANDLER_TIMEOUT_MS);
     const response = await pending;
 
-    // Not the start route's own URL: nesting return_to would restart the
-    // Google hop instead of returning the user where they asked to go.
     expect(response.headers.get("Location")).toBe("/signin?return_to=%2Fchapters%2Ftokyo");
 
     vi.useRealTimers();
+    invalidateAuthCache();
+  });
+
+  it.each([
+    ["/invite/abc?x=1", "/invite/abc?x=1"],
+    ["/\t/evil.example", "/dashboard"],
+    ["https://wiki.gdgs.jp/settings", "/dashboard"],
+  ])("hands Better Auth the return target %j as %j", async (returnTo, callbackURL) => {
+    invalidateAuthCache();
+    authMock.signInSocial.mockReset();
+    authMock.signInSocial.mockResolvedValue(new Response("ok"));
+
+    await loader({
+      request: new Request(
+        `https://accounts.example/oauth/google/start?return_to=${encodeURIComponent(returnTo)}`,
+      ),
+      context: {
+        cloudflare: {
+          env: {
+            APP_URL: "https://accounts.example",
+            BETTER_AUTH_SECRET: "test-secret",
+            GOOGLE_CLIENT_ID: "google-client",
+            GOOGLE_CLIENT_SECRET: "google-secret",
+            DB: {},
+          },
+        },
+      },
+    } as never);
+
+    expect(authMock.signInSocial).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ callbackURL }) }),
+    );
     invalidateAuthCache();
   });
 });

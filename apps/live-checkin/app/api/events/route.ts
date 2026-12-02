@@ -1,4 +1,4 @@
-// app/api/events/route.ts
+import { connpassUrl } from "@/lib/endpoints";
 import { withAuth } from "@/lib/middleware/auth";
 import { type NextRequest, NextResponse } from "next/server";
 
@@ -7,7 +7,6 @@ const MAX_EVENTS = 3;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// 今日 0:00 (JST) のタイムスタンプ
 function startOfTodayJst(): number {
   const jstNow = Date.now() + JST_OFFSET_MS;
   return Math.floor(jstNow / DAY_MS) * DAY_MS - JST_OFFSET_MS;
@@ -15,7 +14,7 @@ function startOfTodayJst(): number {
 
 export async function GET(req: NextRequest) {
   return withAuth(req, "events", async (req, session) => {
-    const connpassRes = await fetch(`https://connpass.gdgs.jp/api/groups/${GROUP_ID}/events`, {
+    const connpassRes = await fetch(`${connpassUrl()}/api/groups/${GROUP_ID}/events`, {
       headers: { Authorization: `Bearer ${session.accessToken}` },
       cache: "no-store",
     });

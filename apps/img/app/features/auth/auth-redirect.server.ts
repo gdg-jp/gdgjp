@@ -14,7 +14,7 @@ export function buildSignInRedirect(request: Request): Response {
 export async function requireUserWithChapter(
   env: Env,
   request: Request,
-): Promise<{ user: AuthUser; chapter: UserChapter; chapters: UserChapter[]; accountId: string }> {
+): Promise<{ user: AuthUser; chapter: UserChapter; chapters: UserChapter[] }> {
   let user: AuthUser;
   try {
     user = await getAuth(env).requireUser(request);
@@ -30,9 +30,5 @@ export async function requireUserWithChapter(
     throw err;
   }
   if (!resolved.primary) throw redirect("/no-chapter");
-  // Post-migration there is no separate accountId — user.id is our stable
-  // internal identifier (a UUID minted at first sign-in). New image rows store
-  // the same value in both user_id and account_id; existing rows keep their
-  // historical account_id (Google sub) for backward-compat reads.
-  return { user, chapter: resolved.primary, chapters: resolved.all, accountId: user.id };
+  return { user, chapter: resolved.primary, chapters: resolved.all };
 }

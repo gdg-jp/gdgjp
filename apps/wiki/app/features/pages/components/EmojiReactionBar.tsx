@@ -1,8 +1,8 @@
 import EmojiPicker, { Emoji, EmojiStyle, type EmojiClickData } from "emoji-picker-react";
 
-import { useEffect, useRef, useState } from "react";
+import { useEventListener } from "@gdgjp/gdg-lib/react";
+import { useRef, useState } from "react";
 
-/** Convert a raw emoji character to the unified hex string expected by the Emoji component. */
 import { Icons } from "@gdgjp/design-system";
 function toUnified(emoji: string): string {
   return [...emoji].map((c) => (c.codePointAt(0) ?? 0).toString(16)).join("-");
@@ -29,22 +29,17 @@ export default function EmojiReactionBar({
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Close picker when clicking outside
-  useEffect(() => {
-    if (!pickerOpen) return;
-    function handlePointerDown(e: PointerEvent) {
-      if (
-        pickerRef.current &&
-        !pickerRef.current.contains(e.target as Node) &&
-        triggerRef.current &&
-        !triggerRef.current.contains(e.target as Node)
-      ) {
-        setPickerOpen(false);
-      }
+  useEventListener("window", "pointerdown", (e) => {
+    if (
+      pickerOpen &&
+      pickerRef.current &&
+      !pickerRef.current.contains(e.target as Node) &&
+      triggerRef.current &&
+      !triggerRef.current.contains(e.target as Node)
+    ) {
+      setPickerOpen(false);
     }
-    window.addEventListener("pointerdown", handlePointerDown);
-    return () => window.removeEventListener("pointerdown", handlePointerDown);
-  }, [pickerOpen]);
+  });
 
   function handlePickerSelect(data: EmojiClickData) {
     onToggleReaction(data.emoji);

@@ -1,4 +1,11 @@
-import { HEARTBEAT_MS, PING, PONG, STALE_MS } from "./protocol";
+import {
+  CLOSE_REPLACED,
+  CLOSE_TOKEN_ROTATED,
+  HEARTBEAT_MS,
+  PING,
+  PONG,
+  STALE_MS,
+} from "./protocol";
 
 export type SocketStatus = "connecting" | "open" | "offline";
 
@@ -6,35 +13,21 @@ export type ReliableSocketOptions = {
   url: () => string;
   onMessage: (data: string) => void;
   onStatus: (status: SocketStatus) => void;
-  /** Fires on every open, including reconnects (send hello/state here). */
   onOpen?: () => void;
-  /** Fires when the server refuses us for good (e.g. rotated player token). */
   onRejected?: (code: number) => void;
   onRtt?: (ms: number) => void;
-  /** Injectable for tests. */
   WebSocketImpl?: typeof WebSocket;
   now?: () => number;
 };
 
-/** Delay before reconnect attempt `n` (0-based): instant, then 0.5s → 2s cap. */
 export function reconnectDelay(attempt: number): number {
   if (attempt <= 0) return 0;
   return Math.min(2000, 500 * 2 ** (attempt - 1));
 }
 
-/** Close codes after which retrying cannot help. */
-const FATAL_CODES = new Set([4001, 4003]);
+const FATAL_CODES = new Set([CLOSE_TOKEN_ROTATED]);
 const CONNECT_TIMEOUT_MS = 4000;
 
-/**
- * A WebSocket that does not give up.
- *
- * - Sends "ping" every HEARTBEAT_MS; no "pong" within STALE_MS means the path
- *   is dead even if the browser still thinks the socket is open (Wi-Fi drops
- *   often never deliver a close), so it force-closes and reconnects.
- * - Reconnects immediately, then with a short capped backoff, forever.
- * - Retries at once on `online`, `visibilitychange` → visible, and `focus`.
- */
 export class ReliableSocket {
   private ws: WebSocket | null = null;
   private attempt = 0;
@@ -82,7 +75,6 @@ export class ReliableSocket {
     return this.status === "open" && this.ws?.readyState === this.WS.OPEN;
   }
 
-  /** Returns false (and sends nothing) unless the socket is verifiably alive. */
   send(data: string): boolean {
     if (!this.isOpen || !this.ws) return false;
     try {
@@ -140,16 +132,12 @@ export class ReliableSocket {
       this.setStatus("offline");
       if (FATAL_CODES.has(event.code)) {
         this.opts.onRejected?.(event.code);
-        // Keep trying slowly anyway: the token may be fixed by reloading OBS,
-        // but a controller-side mistake should never need a manual refresh.
         this.retryTimer = setTimeout(this.connect, 5000);
         return;
       }
       this.scheduleRetry();
     };
-    ws.onerror = () => {
-      // onclose follows; nothing to do here.
-    };
+    ws.onerror = () => {};
   };
 
   private scheduleRetry() {
@@ -165,10 +153,8 @@ export class ReliableSocket {
     this.ws = null;
     old.onopen = old.onmessage = old.onclose = old.onerror = null;
     try {
-      old.close(4000, "replaced");
-    } catch {
-      // ignore
-    }
+      old.close(CLOSE_REPLACED, "replaced");
+    } catch {}
   }
 
   private forceReconnect = () => {

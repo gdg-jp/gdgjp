@@ -132,6 +132,7 @@ describe("architecture boundaries", () => {
         "api/delete/:id",
         "api/folders",
         "api/folders/:id",
+        "api/images",
         "api/internal/upload",
         "api/mobile/:id",
         "api/move/:id",

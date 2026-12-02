@@ -1,5 +1,5 @@
+import { useTransientValue, useValueChange } from "@gdgjp/gdg-lib/react";
 import { eq } from "drizzle-orm";
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFetcher, useLoaderData } from "react-router";
 import * as schema from "~/db/schema";
@@ -85,9 +85,6 @@ export async function action({ request, context }: Route.ActionArgs): Promise<Ac
   return { ok: true, uiLang: uiLang as string };
 }
 
-// ---------------------------------------------------------------------------
-// SaveButton: Save → Saving... → Saved (auto-clears after 3s)
-// ---------------------------------------------------------------------------
 function SaveButton({
   state,
   saved,
@@ -113,9 +110,6 @@ function SaveButton({
   );
 }
 
-// ---------------------------------------------------------------------------
-// SettingsSection
-// ---------------------------------------------------------------------------
 function SettingsSection({
   title,
   description,
@@ -136,28 +130,23 @@ function SettingsSection({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Settings page component
-// ---------------------------------------------------------------------------
 export default function SettingsPage() {
   const { user, preferredUiLanguage, preferredContentLanguage, discordId } =
     useLoaderData<typeof loader>();
   const { t, i18n } = useTranslation();
 
   const fetcher = useFetcher<typeof action>();
-  const [saved, setSaved] = useState(false);
+  const [savedNotice, showSavedNotice] = useTransientValue<true>(3000);
+  const saved = savedNotice !== null;
 
-  useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.ok === true) {
-      if (fetcher.data.uiLang) {
-        i18n.changeLanguage(fetcher.data.uiLang);
-        localStorage.setItem("ui_lang", fetcher.data.uiLang);
-      }
-      setSaved(true);
-      const timer = setTimeout(() => setSaved(false), 3000);
-      return () => clearTimeout(timer);
+  useValueChange(fetcher.state === "idle" ? fetcher.data : undefined, (result) => {
+    if (result?.ok !== true) return;
+    if (result.uiLang) {
+      i18n.changeLanguage(result.uiLang);
+      localStorage.setItem("ui_lang", result.uiLang);
     }
-  }, [fetcher.state, fetcher.data, i18n]);
+    showSavedNotice(true);
+  });
 
   const errors = fetcher.data?.ok === false ? fetcher.data.errors : undefined;
 
@@ -173,7 +162,6 @@ export default function SettingsPage() {
         </div>
 
         <div className="divide-y divide-border-border rounded-xl border border-border bg-surface">
-          {/* Display Name */}
           <SettingsSection
             title={t("settings.name.title")}
             description={t("settings.name.description")}
@@ -196,7 +184,6 @@ export default function SettingsPage() {
             )}
           </SettingsSection>
 
-          {/* Language Preferences */}
           <SettingsSection
             title={t("settings.language.title")}
             description={t("settings.language.description")}
@@ -244,7 +231,6 @@ export default function SettingsPage() {
             )}
           </SettingsSection>
 
-          {/* Push Notifications */}
           <SettingsSection
             title={t("settings.push.title")}
             description={t("settings.push.description")}
@@ -252,7 +238,6 @@ export default function SettingsPage() {
             <PushNotificationToggle />
           </SettingsSection>
 
-          {/* Discord */}
           <SettingsSection
             title={t("settings.discord.title")}
             description={t("settings.discord.description")}

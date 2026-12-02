@@ -1,5 +1,6 @@
 import { Button } from "@gdgjp/design-system";
-import { useEffect, useState } from "react";
+import { useMountEffect } from "@gdgjp/gdg-lib/react";
+import { useState } from "react";
 import { Help } from "~/components/Help";
 import { LogIn } from "~/components/icons";
 import { I18nProvider, useI18n } from "~/features/i18n/i18n";
@@ -18,7 +19,6 @@ export function meta({ data }: Route.MetaArgs) {
 
 export async function loader({ params, request, context }: Route.LoaderArgs) {
   const lang = pickLang(request.headers.get("cookie"), request.headers.get("accept-language"));
-  // The invite link is the stage id itself.
   const stage = isStageId(params.invite)
     ? await getStage(context.cloudflare.env.DB, params.invite)
     : null;
@@ -50,7 +50,7 @@ function participantId(): string {
 export default function Join({ loaderData }: Route.ComponentProps) {
   return (
     <I18nProvider initial={loaderData.lang as Lang}>
-      <JoinPage {...loaderData} />
+      <JoinPage key={loaderData.token} {...loaderData} />
     </I18nProvider>
   );
 }
@@ -70,20 +70,15 @@ function JoinPage({
   const [pid, setPid] = useState("");
   const media = useLocalMedia(stage !== null && !mobile && phase !== "left");
 
-  useEffect(() => {
+  useMountEffect(() => {
     document.documentElement.lang = lang;
-  }, [lang]);
-  useEffect(() => {
     setPid(participantId());
     try {
       const saved = localStorage.getItem(NAME_KEY) ?? "";
       setName(saved);
-      // A reload mid-talk goes straight back into the room (and its slot).
       if (saved && sessionStorage.getItem(joinedKey(token)) === "1") setPhase("room");
-    } catch {
-      // private mode
-    }
-  }, [token]);
+    } catch {}
+  });
 
   if (!stage) return <Notice text={MESSAGES[lang].invalid} />;
   if (mobile) return <Notice text={t("useDesktop")} />;
@@ -110,9 +105,7 @@ function JoinPage({
           media.stopScreen();
           try {
             sessionStorage.removeItem(joinedKey(token));
-          } catch {
-            // private mode
-          }
+          } catch {}
           setPhase("left");
         }}
       />
@@ -138,9 +131,7 @@ function JoinPage({
           try {
             localStorage.setItem(NAME_KEY, name.trim());
             sessionStorage.setItem(joinedKey(token), "1");
-          } catch {
-            // private mode
-          }
+          } catch {}
           setPhase("room");
         }}
       />
