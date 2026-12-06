@@ -1,7 +1,7 @@
 import { useAnimationFrame, useTransientValue, useValueChange } from "@gdgjp/gdg-lib/react";
 import { useCallback, useRef } from "react";
 import {
-  type MaterialQrPlan,
+  type QrPlanResult,
   exportQrToPngDataUrl,
   exportQrToSvg,
   renderMaterialQrFrame,
@@ -21,10 +21,10 @@ import {
 } from "./icons";
 
 interface MaterialQrCanvasProps {
-  plan: MaterialQrPlan | null;
+  result: QrPlanResult;
   palette: QrColorPalette;
   animate: boolean;
-  standardMode: boolean;
+  materialMode: boolean;
   replayToken: number;
   patternSeed: number;
   activeTab: QrTab;
@@ -32,7 +32,7 @@ interface MaterialQrCanvasProps {
   textContent: string;
   textTitle: string;
   showPasswordOnCard: boolean;
-  onToggleStandardMode: () => void;
+  onToggleMaterialMode: () => void;
   onReplay: () => void;
   onShuffle: () => void;
   onPrint: () => void;
@@ -41,10 +41,10 @@ interface MaterialQrCanvasProps {
 const LOGICAL_SIZE = 440;
 
 export function MaterialQrCanvas({
-  plan,
+  result,
   palette,
-  animate,
-  standardMode,
+  animate: animatePreference,
+  materialMode,
   replayToken,
   patternSeed,
   activeTab,
@@ -52,7 +52,7 @@ export function MaterialQrCanvas({
   textContent,
   textTitle,
   showPasswordOnCard,
-  onToggleStandardMode,
+  onToggleMaterialMode,
   onReplay,
   onShuffle,
   onPrint,
@@ -60,6 +60,9 @@ export function MaterialQrCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const startTimeRef = useRef<number | null>(null);
   const [copiedField, showCopied] = useTransientValue<string>(1800);
+  const plan = result.status === "ready" ? result.plan : null;
+  const standardMode = !materialMode;
+  const animate = animatePreference && materialMode;
 
   const drawAtElapsed = useCallback(
     (canvas: HTMLCanvasElement | null, elapsedMs: number) => {
@@ -91,7 +94,7 @@ export function MaterialQrCanvas({
   });
 
   useValueChange(visualIdentity, () => {
-    if (!animate || standardMode) {
+    if (!animate) {
       drawAtElapsed(canvasRef.current, 4000);
     }
   });
@@ -100,10 +103,10 @@ export function MaterialQrCanvas({
     (node: HTMLCanvasElement | null) => {
       canvasRef.current = node;
       if (node && plan) {
-        drawAtElapsed(node, !animate || standardMode ? 4000 : 0);
+        drawAtElapsed(node, animate ? 0 : 4000);
       }
     },
-    [drawAtElapsed, plan, animate, standardMode],
+    [drawAtElapsed, plan, animate],
   );
 
   useAnimationFrame(
@@ -114,13 +117,14 @@ export function MaterialQrCanvas({
       }
       drawAtElapsed(canvasRef.current, Math.max(0, time - startTimeRef.current));
     },
-    Boolean(plan && animate && !standardMode),
+    Boolean(plan && animate),
   );
 
   const fileStem =
     activeTab === "wifi"
       ? `wifi-${(wifi.ssid.trim() || "network").replace(/[^a-zA-Z0-9_-]+/g, "-")}`
       : `qr-${(textTitle || "code").replace(/[^a-zA-Z0-9_-]+/g, "-")}`;
+  const fileName = `${fileStem}${materialMode ? "-m3" : ""}`;
 
   const handleDownloadPng = () => {
     if (!plan) return;
@@ -128,7 +132,7 @@ export function MaterialQrCanvas({
     if (!dataUrl) return;
     const a = document.createElement("a");
     a.href = dataUrl;
-    a.download = `${fileStem}${standardMode ? "-classic" : "-m3"}.png`;
+    a.download = `${fileName}.png`;
     a.click();
   };
 
@@ -139,7 +143,7 @@ export function MaterialQrCanvas({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${fileStem}${standardMode ? "-classic" : "-m3"}.svg`;
+    a.download = `${fileName}.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -153,10 +157,8 @@ export function MaterialQrCanvas({
     }
   };
 
-  const primaryLabel =
-    activeTab === "wifi"
-      ? wifi.ssid.trim() || "Wi-Fi ネットワーク"
-      : textTitle || "URL / テキスト QR";
+  const wifiLabel = wifi.ssid.trim() ? wifi.ssid : "Wi-Fi ネットワーク";
+  const primaryLabel = activeTab === "wifi" ? wifiLabel : textTitle || "URL / テキスト QR";
 
   return (
     <section className="m3-stage-card" aria-label="QRコードプレビュー">
@@ -171,21 +173,12 @@ export function MaterialQrCanvas({
           <button
             id="toggle-qr-style-btn"
             type="button"
-            className={`m3-mode-chip ${standardMode ? "is-classic" : ""}`}
-            onClick={onToggleStandardMode}
-            aria-pressed={standardMode}
+            className="m3-mode-chip"
+            onClick={onToggleMaterialMode}
+            aria-pressed={materialMode}
           >
-            {standardMode ? (
-              <>
-                <SparkleIcon className="m3-icon-sm" />
-                <span>M3 デザインに戻す</span>
-              </>
-            ) : (
-              <>
-                <QrCodeIcon className="m3-icon-sm" />
-                <span>標準 QR</span>
-              </>
-            )}
+            <SparkleIcon className="m3-icon-sm" />
+            <span>Material 3</span>
           </button>
         ) : null}
       </div>
@@ -196,11 +189,11 @@ export function MaterialQrCanvas({
             id="qr-canvas-button"
             type="button"
             className="m3-canvas-button"
-            onClick={onToggleStandardMode}
+            onClick={onToggleMaterialMode}
             aria-label={
-              standardMode
-                ? "標準QRコードを表示中。クリックしてMaterial 3スタイルに戻す"
-                : "Material 3スタイルのQRコードを表示中。読み取りにくい場合はクリックして標準の白黒QRコードに切り替え"
+              materialMode
+                ? "Material 3 デザインの QR コードを表示中。クリックすると標準の QR コードに戻します"
+                : "標準の QR コードを表示中。クリックすると Material 3 デザインに切り替えます"
             }
           >
             <canvas
@@ -210,6 +203,16 @@ export function MaterialQrCanvas({
               height={LOGICAL_SIZE}
             />
           </button>
+        ) : result.status === "tooLarge" ? (
+          <div id="qr-too-large" className="m3-empty-stage is-error" role="alert">
+            <QrCodeIcon className="m3-empty-icon" />
+            <p className="m3-empty-title">内容が長すぎて QR コードに収まりません</p>
+            <p className="m3-empty-sub">
+              {result.ecLevel === "L"
+                ? "内容を短くしてください。入力はそのまま残っています。"
+                : `内容を短くするか、外観設定で誤り訂正レベル (現在 ${result.ecLevel}) を下げてください。入力はそのまま残っています。`}
+            </p>
+          </div>
         ) : (
           <output className="m3-empty-stage">
             <QrCodeIcon className="m3-empty-icon" />
@@ -225,9 +228,9 @@ export function MaterialQrCanvas({
 
       {plan ? (
         <p className="m3-tap-hint">
-          {standardMode
-            ? "標準の白黒 QR コードを表示中 — タップすると M3 アニメーションに戻ります"
-            : "古いカメラで読み取りにくい場合は、QR コードをタップすると標準の白黒 QR に切り替わります"}
+          {materialMode
+            ? "カメラで読み取りにくい場合は、QR コードをタップすると標準の QR コードに戻ります"
+            : "QR コードをタップすると Material 3 デザインに切り替わります"}
         </p>
       ) : null}
 
@@ -236,7 +239,7 @@ export function MaterialQrCanvas({
           <div className="m3-credential-row">
             <span className="m3-credential-label">ネットワーク</span>
             <span className="m3-credential-value">
-              {wifi.ssid.trim()}
+              <span className="m3-preserve-space">{wifi.ssid}</span>
               <span className="m3-security-tag">{getSecurityLabel(wifi.security)}</span>
             </span>
           </div>
@@ -297,7 +300,7 @@ export function MaterialQrCanvas({
             type="button"
             className="m3-btn m3-btn-tonal"
             onClick={onReplay}
-            disabled={!plan || standardMode || !animate}
+            disabled={!plan || !animate}
           >
             <ReplayIcon className="m3-icon-sm" />
             <span>再生</span>
@@ -307,7 +310,7 @@ export function MaterialQrCanvas({
             type="button"
             className="m3-btn m3-btn-tonal"
             onClick={onShuffle}
-            disabled={!plan || standardMode}
+            disabled={!plan || !materialMode}
           >
             <ShuffleIcon className="m3-icon-sm" />
             <span>模様変更</span>

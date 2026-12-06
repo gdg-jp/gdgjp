@@ -234,7 +234,7 @@ because that grant has no single-column id.
 | `apps/sns/` | `@gdgjp/sns` | sns.gdgs.jp | Social-post management and publishing tool. D1 + R2-backed, with scheduled publishing and X and Google Photos integrations; OAuth client of `accounts`. |
 | `apps/connpass/` | `@gdgjp/connpass` | connpass.gdgs.jp | Connpass group admin automation API. D1 + KV + Queues + Browser Run; Bearer token API for CLI and agents. |
 | `apps/pay/` | `@gdgjp/pay` | pay.gdgs.jp | Event expense reimbursement. D1 + R2, Gemini receipt extraction, Google Sheets/Drive sync; OAuth client of `accounts`. |
-| `apps/qr/` | `@gdgjp/qr` | qr.gdgs.jp | Material Design 3 Expressive Wi-Fi & URL QR code generator with animations, PNG/SVG export, and printable cards; no login or database. |
+| `apps/qr/` | `@gdgjp/qr` | qr.gdgs.jp | URL and Wi-Fi QR code generator with an optional animated Material Design 3 Expressive style, PNG/SVG export, and printable cards; no login or database. |
 | `apps/tinyurl/` | `@gdgjp/tinyurl` | url.gdgs.jp | URL shortener. D1-backed; OAuth client of `accounts`. |
 | `apps/tinyurl-gateway/` | `@gdgjp/tinyurl-gateway` | Custom short-link domains | Vercel Edge gateway for TinyURL custom domains. It serves an optional upstream first, then resolves a short link when the upstream returns 404. |
 | `packages/design-system/` | `@gdgjp/design-system` | — | Shared React 19 design system submodule (`gdg-jp/design-system`) for GDG Apps, independent of application routing, authentication, and data fetching. |

@@ -1,4 +1,4 @@
-import { useMediaQuery, useTimeout, useValueChange } from "@gdgjp/gdg-lib/react";
+import { useMediaQuery, useValueChange } from "@gdgjp/gdg-lib/react";
 import { type CSSProperties, useMemo, useState } from "react";
 import { AppearancePanel } from "~/features/qr/components/appearance-panel";
 import { LinkIcon, ShieldIcon, WifiIcon } from "~/features/qr/components/icons";
@@ -6,7 +6,7 @@ import { MaterialQrCanvas } from "~/features/qr/components/material-qr-canvas";
 import { PrintCard } from "~/features/qr/components/print-card";
 import { TextForm } from "~/features/qr/components/text-form";
 import { WifiForm } from "~/features/qr/components/wifi-form";
-import { buildMaterialQrPlan, exportQrToPngDataUrl } from "~/features/qr/engine";
+import { buildMaterialQrPlan, exportQrToSvg } from "~/features/qr/engine";
 import { generateM3Theme } from "~/features/qr/m3-theme";
 import { parseInitialQrQuery } from "~/features/qr/query-params";
 import { useAppSettings } from "~/features/qr/settings";
@@ -16,11 +16,11 @@ import type { Route } from "./+types/home";
 
 export function meta() {
   return [
-    { title: "GDG Japan QR — Material Design 3 Wi-Fi & URL QR コード" },
+    { title: "GDG Japan QR — URL & Wi-Fi QR コード" },
     {
       name: "description",
       content:
-        "Android Material Design 3 Expressive スタイルのアニメーション付き Wi-Fi 共有・URL QR コードジェネレーター。完全クライアントサイドで安全に生成・PNG/SVG保存・印刷できます。",
+        "URL・テキストや Wi-Fi 共有の QR コードをブラウザ内だけで生成し、PNG / SVG 保存や印刷ができます。Android の Material Design 3 Expressive スタイルにも切り替えられます。",
     },
   ];
 }
@@ -41,16 +41,14 @@ export default function Home({ loaderData }: Route.ComponentProps) {
   const { settings, updateSettings, resetSettings } = useAppSettings();
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)", false);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)", false);
-  const printTimer = useTimeout();
 
   const [tabOverride, setTabOverride] = useState<QrTab | null>(() => loaderData.tab);
   const [wifi, setWifi] = useState<WifiConfig>(INITIAL_WIFI);
   const [textContent, setTextContent] = useState<string>(() => loaderData.text);
   const [textTitle, setTextTitle] = useState<string>(() => loaderData.title);
-  const [standardMode, setStandardMode] = useState(false);
+  const [materialMode, setMaterialMode] = useState(false);
   const [patternSeed, setPatternSeed] = useState(202604);
   const [replayToken, setReplayToken] = useState(0);
-  const [printQrDataUrl, setPrintQrDataUrl] = useState("");
 
   const activeTab: QrTab = tabOverride ?? settings.activeTab;
 
@@ -78,10 +76,17 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     return textContent.trim();
   }, [activeTab, wifi, textContent]);
 
-  const plan = useMemo(
+  const planResult = useMemo(
     () => buildMaterialQrPlan(payload, settings.ecLevel, patternSeed),
     [payload, settings.ecLevel, patternSeed],
   );
+  const plan = planResult.status === "ready" ? planResult.plan : null;
+
+  const printImageSrc = useMemo(() => {
+    if (!plan) return "";
+    const svg = exportQrToSvg(plan, theme.qrColors, !materialMode, 1000);
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }, [plan, theme.qrColors, materialMode]);
 
   const shouldAnimate = settings.animateQr && !prefersReducedMotion;
 
@@ -91,19 +96,11 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     setReplayToken((n) => n + 1);
   };
 
-  const handlePrint = () => {
-    if (!plan) return;
-    const url = exportQrToPngDataUrl(plan, theme.qrColors, standardMode, 1200);
-    setPrintQrDataUrl(url);
-    printTimer.start(() => {
-      window.print();
-    }, 60);
-  };
-
   return (
     <div
       className="m3-app-shell"
       data-theme={isDark ? "dark" : "light"}
+      data-printable={plan ? "true" : "false"}
       style={theme.cssVars as CSSProperties}
     >
       <div className="m3-screen-only">
@@ -113,7 +110,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
               <img src="/icon.svg" alt="" className="m3-brand-icon" width={36} height={36} />
               <div>
                 <h1 className="m3-brand-title">Material QR</h1>
-                <p className="m3-brand-subtitle">qr.gdgs.jp · Wi-Fi &amp; URL</p>
+                <p className="m3-brand-subtitle">qr.gdgs.jp · URL &amp; Wi-Fi</p>
               </div>
             </div>
             <div className="m3-privacy-chip" title="すべての QR コード生成はブラウザ内で完結します">
@@ -129,17 +126,6 @@ export default function Home({ loaderData }: Route.ComponentProps) {
               <section className="m3-panel-card" aria-label="QRコード内容の入力">
                 <div className="m3-tab-bar" role="tablist" aria-label="QRコード種別">
                   <button
-                    id="tab-wifi"
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "wifi"}
-                    className={`m3-tab-btn ${activeTab === "wifi" ? "is-active" : ""}`}
-                    onClick={() => handleTabSelect("wifi")}
-                  >
-                    <WifiIcon className="m3-icon-sm" />
-                    <span>Wi-Fi 共有</span>
-                  </button>
-                  <button
                     id="tab-text"
                     type="button"
                     role="tab"
@@ -149,6 +135,17 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                   >
                     <LinkIcon className="m3-icon-sm" />
                     <span>URL / テキスト</span>
+                  </button>
+                  <button
+                    id="tab-wifi"
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "wifi"}
+                    className={`m3-tab-btn ${activeTab === "wifi" ? "is-active" : ""}`}
+                    onClick={() => handleTabSelect("wifi")}
+                  >
+                    <WifiIcon className="m3-icon-sm" />
+                    <span>Wi-Fi 共有</span>
                   </button>
                 </div>
 
@@ -177,10 +174,10 @@ export default function Home({ loaderData }: Route.ComponentProps) {
 
             <div className="m3-preview-column">
               <MaterialQrCanvas
-                plan={plan}
+                result={planResult}
                 palette={theme.qrColors}
                 animate={shouldAnimate}
-                standardMode={standardMode}
+                materialMode={materialMode}
                 replayToken={replayToken}
                 patternSeed={patternSeed}
                 activeTab={activeTab}
@@ -188,13 +185,13 @@ export default function Home({ loaderData }: Route.ComponentProps) {
                 textContent={textContent}
                 textTitle={textTitle}
                 showPasswordOnCard={settings.showPasswordOnCard}
-                onToggleStandardMode={() => setStandardMode((prev) => !prev)}
+                onToggleMaterialMode={() => setMaterialMode((prev) => !prev)}
                 onReplay={() => setReplayToken((n) => n + 1)}
                 onShuffle={() => {
                   setPatternSeed((s) => (s * 1664525 + 1013904223) >>> 0);
                   setReplayToken((n) => n + 1);
                 }}
-                onPrint={handlePrint}
+                onPrint={() => window.print()}
               />
             </div>
           </div>
@@ -215,7 +212,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       </div>
 
       <PrintCard
-        qrDataUrl={printQrDataUrl}
+        qrImageSrc={printImageSrc}
         activeTab={activeTab}
         wifi={wifi}
         textContent={textContent}

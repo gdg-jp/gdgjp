@@ -37,6 +37,17 @@ describe("wifi-formatter", () => {
     ).toBe("WIFI:S:OpenCafe;T:nopass;P:;H:false;;");
   });
 
+  it("keeps leading and trailing spaces that belong to the SSID", () => {
+    expect(
+      formatWifiQrPayload({
+        ssid: " Guest ",
+        password: "secret",
+        security: "WPA",
+        hidden: false,
+      }),
+    ).toBe("WIFI:S: Guest ;T:WPA;P:secret;H:false;;");
+  });
+
   it("returns empty payload when SSID is blank", () => {
     expect(
       formatWifiQrPayload({

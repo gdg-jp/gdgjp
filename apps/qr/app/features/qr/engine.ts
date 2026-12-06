@@ -1,4 +1,4 @@
-import QRCode from "qrcode";
+import QRCode, { type QRCode as EncodedQr } from "qrcode";
 import type { QrColorPalette } from "./m3-theme";
 import {
   calculateBackgroundAlpha,
@@ -155,14 +155,33 @@ function generateAmbientDots(n: number, rng: () => number): AmbientDot[] {
   return dots;
 }
 
+export type QrPlanResult =
+  | { status: "empty" }
+  | { status: "tooLarge"; ecLevel: ErrorCorrectionLevel }
+  | { status: "ready"; plan: MaterialQrPlan };
+
 export function buildMaterialQrPlan(
   content: string,
   ecLevel: ErrorCorrectionLevel,
   patternSeed: number,
-): MaterialQrPlan | null {
-  if (!content) return null;
+): QrPlanResult {
+  if (!content) return { status: "empty" };
 
-  const qr = QRCode.create(content, { errorCorrectionLevel: ecLevel });
+  let qr: EncodedQr;
+  try {
+    qr = QRCode.create(content, { errorCorrectionLevel: ecLevel });
+  } catch {
+    return { status: "tooLarge", ecLevel };
+  }
+  return { status: "ready", plan: planMaterialShapes(content, ecLevel, patternSeed, qr) };
+}
+
+function planMaterialShapes(
+  content: string,
+  ecLevel: ErrorCorrectionLevel,
+  patternSeed: number,
+  qr: EncodedQr,
+): MaterialQrPlan {
   const n = qr.modules.size;
   const matrix: boolean[][] = Array.from({ length: n }, (_, row) =>
     Array.from({ length: n }, (_, col) => Boolean(qr.modules.get(row, col))),
@@ -722,22 +741,23 @@ export function exportQrToSvg(
     const n = plan.size;
     const quietZone = 4;
     const total = n + quietZone * 2;
-    const mod = exportSize / total;
-    const rects: string[] = [];
+    const runs: string[] = [];
     for (let row = 0; row < n; row++) {
-      for (let col = 0; col < n; col++) {
-        if (plan.matrix[row][col]) {
-          const x = ((col + quietZone) * mod).toFixed(2);
-          const y = ((row + quietZone) * mod).toFixed(2);
-          const s = (mod + 0.15).toFixed(2);
-          rects.push(`<rect x="${x}" y="${y}" width="${s}" height="${s}"/>`);
+      let col = 0;
+      while (col < n) {
+        if (!plan.matrix[row][col]) {
+          col++;
+          continue;
         }
+        const start = col;
+        while (col < n && plan.matrix[row][col]) col++;
+        runs.push(`M${start + quietZone} ${row + quietZone}h${col - start}v1h-${col - start}z`);
       }
     }
     return [
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${exportSize} ${exportSize}" width="${exportSize}" height="${exportSize}">`,
-      `  <rect width="${exportSize}" height="${exportSize}" rx="${(exportSize * 0.08).toFixed(1)}" fill="#FFFFFF"/>`,
-      `  <g fill="#000000">${rects.join("")}</g>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${exportSize}" height="${exportSize}" shape-rendering="crispEdges">`,
+      `  <rect width="${total}" height="${total}" rx="${(total * 0.08).toFixed(2)}" fill="#FFFFFF"/>`,
+      `  <path fill="#000000" d="${runs.join("")}"/>`,
       "</svg>",
     ].join("\n");
   }

@@ -1,10 +1,10 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { AppSettings } from "./types";
 
 export const SETTINGS_STORAGE_KEY = "gdgjp_qr_settings_v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  activeTab: "wifi",
+  activeTab: "text",
   seedColor: "#1B6EF3",
   themeMode: "system",
   colorVariant: "vibrant",
@@ -19,7 +19,7 @@ export function parseSettings(raw: string | null): AppSettings {
   try {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
-      activeTab: parsed.activeTab === "text" ? "text" : "wifi",
+      activeTab: parsed.activeTab === "wifi" ? "wifi" : "text",
       seedColor:
         typeof parsed.seedColor === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.seedColor)
           ? parsed.seedColor
@@ -57,84 +57,96 @@ export function parseSettings(raw: string | null): AppSettings {
   }
 }
 
-const listeners = new Set<() => void>();
-let cachedRaw: string | null = null;
-let cachedSnapshot: AppSettings = DEFAULT_SETTINGS;
+export type SettingsStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-function emitChange() {
-  for (const listener of listeners) {
-    listener();
-  }
+export interface SettingsStore {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): AppSettings;
+  update(patch: Partial<AppSettings>): void;
+  reset(): void;
 }
 
-function getClientSnapshot(): AppSettings {
+function attempt(action: () => void): boolean {
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (raw === cachedRaw) return cachedSnapshot;
-    cachedRaw = raw;
-    cachedSnapshot = parseSettings(raw);
-    return cachedSnapshot;
+    action();
+    return true;
   } catch {
-    return cachedSnapshot;
+    return false;
   }
 }
+
+export function createSettingsStore(storage: () => SettingsStorage): SettingsStore {
+  const listeners = new Set<() => void>();
+  let snapshot: AppSettings | null = null;
+
+  const read = () => {
+    try {
+      return parseSettings(storage().getItem(SETTINGS_STORAGE_KEY));
+    } catch {
+      return DEFAULT_SETTINGS;
+    }
+  };
+
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== SETTINGS_STORAGE_KEY && event.key !== null) return;
+    snapshot = read();
+    emit();
+  };
+
+  const getSnapshot = () => {
+    snapshot ??= read();
+    return snapshot;
+  };
+
+  const commit = (next: AppSettings, persist: (target: SettingsStorage) => void) => {
+    snapshot = next;
+    attempt(() => persist(storage()));
+    emit();
+  };
+
+  return {
+    subscribe(listener) {
+      if (listeners.size === 0 && typeof window !== "undefined") {
+        window.addEventListener("storage", onStorage);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && typeof window !== "undefined") {
+          window.removeEventListener("storage", onStorage);
+        }
+      };
+    },
+    getSnapshot,
+    update(patch) {
+      const next = { ...getSnapshot(), ...patch };
+      commit(next, (target) => target.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next)));
+    },
+    reset() {
+      commit(DEFAULT_SETTINGS, (target) => target.removeItem(SETTINGS_STORAGE_KEY));
+    },
+  };
+}
+
+const browserSettings = createSettingsStore(() => window.localStorage);
 
 function getServerSnapshot(): AppSettings {
   return DEFAULT_SETTINGS;
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === SETTINGS_STORAGE_KEY || event.key === null) {
-      emitChange();
-    }
-  };
-  if (typeof window !== "undefined") {
-    window.addEventListener("storage", onStorage);
-  }
-  return () => {
-    listeners.delete(listener);
-    if (typeof window !== "undefined") {
-      window.removeEventListener("storage", onStorage);
-    }
-  };
-}
-
-export function writeStoredSettings(next: AppSettings): void {
-  const serialized = JSON.stringify(next);
-  cachedRaw = serialized;
-  cachedSnapshot = next;
-  try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
-  } catch {
-    return;
-  }
-  emitChange();
-}
-
-export function resetStoredSettings(): void {
-  cachedRaw = null;
-  cachedSnapshot = DEFAULT_SETTINGS;
-  try {
-    window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
-  } catch {
-    return;
-  }
-  emitChange();
-}
-
 export function useAppSettings() {
-  const settings = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
-
-  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    const current = getClientSnapshot();
-    writeStoredSettings({ ...current, ...patch });
-  }, []);
-
-  const resetSettings = useCallback(() => {
-    resetStoredSettings();
-  }, []);
-
-  return { settings, updateSettings, resetSettings };
+  const settings = useSyncExternalStore(
+    browserSettings.subscribe,
+    browserSettings.getSnapshot,
+    getServerSnapshot,
+  );
+  return {
+    settings,
+    updateSettings: browserSettings.update,
+    resetSettings: browserSettings.reset,
+  };
 }

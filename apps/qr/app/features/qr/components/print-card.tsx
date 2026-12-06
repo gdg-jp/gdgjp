@@ -3,7 +3,7 @@ import { getSecurityLabel } from "../wifi-formatter";
 import { LinkIcon, WifiIcon } from "./icons";
 
 interface PrintCardProps {
-  qrDataUrl: string;
+  qrImageSrc: string;
   activeTab: QrTab;
   wifi: WifiConfig;
   textContent: string;
@@ -12,14 +12,14 @@ interface PrintCardProps {
 }
 
 export function PrintCard({
-  qrDataUrl,
+  qrImageSrc,
   activeTab,
   wifi,
   textContent,
   textTitle,
   showPasswordOnCard,
 }: PrintCardProps) {
-  if (!qrDataUrl) return null;
+  if (!qrImageSrc) return null;
 
   return (
     <div className="m3-print-only" aria-hidden="true">
@@ -43,14 +43,14 @@ export function PrintCard({
         </div>
 
         <div className="m3-print-qr-wrap">
-          <img src={qrDataUrl} alt="" className="m3-print-qr-img" />
+          <img src={qrImageSrc} alt="" className="m3-print-qr-img" />
         </div>
 
         {activeTab === "wifi" ? (
           <dl className="m3-print-meta">
             <div className="m3-print-meta-row">
               <dt>SSID</dt>
-              <dd>{wifi.ssid.trim()}</dd>
+              <dd className="m3-preserve-space">{wifi.ssid}</dd>
             </div>
             <div className="m3-print-meta-row">
               <dt>セキュリティ</dt>

@@ -568,6 +568,7 @@ body {
   font-weight: 700;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .m3-mode-chip {
@@ -591,7 +592,7 @@ body {
   transform: scale(0.95);
 }
 
-.m3-mode-chip.is-classic {
+.m3-mode-chip[aria-pressed="true"] {
   background-color: var(--md-sys-color-primary-container);
   border-color: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary-container);
@@ -666,6 +667,19 @@ body {
 .m3-empty-sub {
   margin: 6px 0 0;
   font-size: 0.78rem;
+}
+
+.m3-empty-stage.is-error {
+  border-color: var(--md-sys-color-error);
+}
+
+.m3-empty-stage.is-error .m3-empty-icon,
+.m3-empty-stage.is-error .m3-empty-title {
+  color: var(--md-sys-color-error);
+}
+
+.m3-preserve-space {
+  white-space: pre-wrap;
 }
 
 .m3-tap-hint {
@@ -882,7 +896,7 @@ body {
     min-height: auto;
   }
 
-  .m3-screen-only {
+  .m3-app-shell[data-printable="true"] .m3-screen-only {
     display: none !important;
   }
 

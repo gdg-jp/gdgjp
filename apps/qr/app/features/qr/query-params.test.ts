@@ -21,6 +21,12 @@ describe("parseInitialQrQuery", () => {
     expect(parsed.fromQuery).toBe(true);
   });
 
+  it("keeps a long deep-linked URL whole", () => {
+    const longUrl = `https://gdgs.jp/r?id=${"1234567890".repeat(200)}&sig=end`;
+    expect(longUrl.length).toBeGreaterThan(2000);
+    expect(parseInitialQrQuery(new URLSearchParams({ text: longUrl })).text).toBe(longUrl);
+  });
+
   it("preserves explicit tab selection without text", () => {
     expect(parseInitialQrQuery(new URLSearchParams("tab=text"))).toEqual({
       tab: "text",

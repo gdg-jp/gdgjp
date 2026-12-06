@@ -14,11 +14,10 @@ export function escapeWifiQrField(value: string): string {
 }
 
 export function formatWifiQrPayload(config: WifiConfig): string {
-  const ssid = config.ssid.trim();
-  if (!ssid) return "";
+  if (!config.ssid.trim()) return "";
   const security = config.security;
   const password = security === "nopass" ? "" : config.password;
-  return `WIFI:S:${escapeWifiQrField(ssid)};T:${security};P:${escapeWifiQrField(password)};H:${config.hidden ? "true" : "false"};;`;
+  return `WIFI:S:${escapeWifiQrField(config.ssid)};T:${security};P:${escapeWifiQrField(password)};H:${config.hidden ? "true" : "false"};;`;
 }
 
 export function getSecurityLabel(security: WifiSecurity): string {

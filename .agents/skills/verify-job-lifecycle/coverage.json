@@ -317,7 +317,7 @@
     },
     {
       "path": "pnpm-lock.yaml",
-      "sha256": "fb036613c2f2d947309f8798fe74b01b7d1f3bb2072c774fdf70a9ec41939558",
+      "sha256": "0dcb13b809491a4d2539649828b910aaa5b9096b3c04da105064bf8b87812169",
       "role": "tool-config"
     },
     {
