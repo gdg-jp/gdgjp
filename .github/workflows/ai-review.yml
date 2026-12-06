@@ -132,8 +132,8 @@ jobs:
           GDG_CHAN_APP_ID: ${{ vars.GDG_CHAN_APP_ID }}
           GDG_CHAN_PRIVATE_KEY: ${{ secrets.GDG_CHAN_PRIVATE_KEY }}
           AI_REVIEW_SIGNING_KEY: ${{ secrets.AI_REVIEW_SIGNING_KEY }}
-          CODEX_MODEL: ${{ vars.CODEX_REVIEW_MODEL || 'gpt-6.2-astra' }}
-          CODEX_EFFORT: ${{ vars.CODEX_REVIEW_EFFORT || 'medium' }}
+          CODEX_MODEL: gpt-6.2-astra
+          CODEX_EFFORT: medium
           NUMBERS: ${{ needs.plan.outputs.numbers }}
         run: node .github/scripts/codex-review.mjs agent "$NUMBERS"
       - name: Store review sessions
