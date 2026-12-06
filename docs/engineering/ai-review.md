@@ -5,9 +5,10 @@ before they merge. Only the `main` ruleset's bypass actors can merge without it.
 status passes after at least one GDG-chan review has run on the pull request and GDG-chan
 has confirmed every finding from every review on it resolved.
 
-GDG-chan runs Codex CLI on GitHub-hosted runners with the model in the repository
-variable `CODEX_REVIEW_MODEL` (default `gpt-6.2-astra`) at the reasoning effort in
-`CODEX_REVIEW_EFFORT` (default `medium`). It signs in with a ChatGPT account through the
+GDG-chan runs Codex CLI on GitHub-hosted runners with `gpt-6.2-astra` at `medium`
+reasoning effort. The model and effort are fixed in
+[`ai-review.yml`](../../.github/workflows/ai-review.yml) and the UI fuzz workflow, so changing
+them takes a reviewed pull request; no repository variable overrides them. It signs in with a ChatGPT account through the
 [AI login workflow](../../.github/workflows/ai-login.yml).
 
 ## Using it on a pull request
@@ -91,8 +92,16 @@ only through MCP tool calls, which Codex starts outside the sandbox. The sandbox
 confirms that the sandbox cannot connect to the Docker socket.
 
 GDG-chan gates only pull requests into `main`, the branch the ruleset protects. Pull
-requests into other branches get no status and no review. Fork pull requests do not get
-GDG-chan reviews; a bypass actor merges them after a human review.
+requests into other branches get no status and no review.
+
+Fork pull requests get the same review. Their checkout, preview, and Codex sandbox are the
+ones above, so the fork's code runs only in the network-less app container, and the
+verification evidence comes from the CI run of the fork's head repository. GitHub gives a
+fork's `pull_request` workflow a read-only token, so its label and review-comment events
+cannot hand off to `main`; the scheduled run picks up the `E-code-review` label and
+responses within about ten minutes. A `/ai-review` comment starts GDG-chan within a minute,
+because `issue_comment` runs in this repository. Only responses from people with write
+access count, so a maintainer replies on a finding when the fork's author has fixed it.
 
 ## Verification evidence
 
@@ -231,7 +240,7 @@ so the stored sessions of other pull requests survive. Failing to save a session
 a warning; the review is posted anyway. A session file holds
 the prompts, tool output, and the ChatGPT account's identifiers, so each one is sealed with
 AES-256-GCM under a key derived from `AI_REVIEW_SIGNING_KEY` and bound to its pull request
-number. A pull request starts a new session when it has none, when `CODEX_REVIEW_MODEL`
+number. A pull request starts a new session when it has none, when the model
 changed, when resuming fails, or when the compressed session outgrows 48 MiB. Rotating the
 signing key discards every session. A session also carries what earlier heads of the pull
 request said into later checks, which a fresh session would not see.
