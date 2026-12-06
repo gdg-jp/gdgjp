@@ -283,8 +283,8 @@ jobs:
         env:
           GDG_CHAN_APP_ID: ${{ vars.GDG_CHAN_APP_ID }}
           GDG_CHAN_PRIVATE_KEY: ${{ secrets.GDG_CHAN_PRIVATE_KEY }}
-          CODEX_MODEL: ${{ vars.CODEX_REVIEW_MODEL || 'gpt-6.2-astra' }}
-          CODEX_EFFORT: ${{ vars.CODEX_REVIEW_EFFORT || 'medium' }}
+          CODEX_MODEL: gpt-6.2-astra
+          CODEX_EFFORT: medium
           MAX: ${{ inputs.max_fix_prs }}
         run: |
           jq '[.[] | select(.created)]' "$RUNNER_TEMP/issues/issues.json" > "$RUNNER_TEMP/new-issues.json"

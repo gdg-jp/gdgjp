@@ -240,7 +240,7 @@ export function parsePullRequest(raw) {
     body: raw.body ?? "",
     state: raw.state,
     isDraft: raw.isDraft,
-    isCrossRepository: raw.isCrossRepository,
+    headRepository: raw.headRepository?.nameWithOwner ?? null,
     author: raw.author?.login ?? null,
     baseRef: raw.baseRefName,
     headSha: raw.headRefOid,
@@ -352,11 +352,6 @@ export function evaluate(pr, trusted) {
       state: "failure",
       description: `${missing.length + pr.tampered} GDG-chan finding comments were deleted or altered; a maintainer must review and bypass`,
     };
-  } else if (pr.isCrossRepository) {
-    gate = {
-      state: "failure",
-      description: "GDG-chan does not review fork PRs; a ruleset bypass is required",
-    };
   } else if (reviewRequested) {
     gate = { state: "pending", description: "GDG-chan review is queued or running" };
   } else if (pr.reviews.length === 0) {
@@ -386,10 +381,10 @@ export function evaluate(pr, trusted) {
 
   return {
     gate,
-    reviewRequested: reviewRequested && !pr.isCrossRepository,
+    reviewRequested,
     findings,
-    verifications: pr.isCrossRepository ? [] : verifications,
-    pendingMentions: pr.isCrossRepository ? [] : pendingMentions,
+    verifications,
+    pendingMentions,
     unresolved,
     missing,
     threadsToSync,
@@ -688,7 +683,8 @@ export function mentionReply(pr, mention, outcomes) {
 const PULL_REQUEST_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number url title body state isDraft isCrossRepository headRefOid baseRefName
+      number url title body state isDraft headRefOid baseRefName
+      headRepository { nameWithOwner }
       author { login }
       labels(first: 100) { nodes { name } }
       commits(last: 1) {
@@ -751,7 +747,7 @@ const OPEN_PULL_REQUESTS_QUERY = `query($owner: String!, $name: String!, $cursor
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 100, after: $cursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { number headRefOid baseRefName isCrossRepository }
+      nodes { number headRefOid baseRefName }
     }
   }
 }`;
@@ -819,9 +815,7 @@ export class ReviewRepository {
       });
       const page = data.repository.pullRequests;
       for (const node of page.nodes) {
-        if (!node.isCrossRepository) {
-          heads.set(node.number, { head: node.headRefOid, base: node.baseRefName });
-        }
+        heads.set(node.number, { head: node.headRefOid, base: node.baseRefName });
       }
       if (!page.pageInfo.hasNextPage) break;
       cursor = page.pageInfo.endCursor;

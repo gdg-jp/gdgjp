@@ -52,7 +52,7 @@ function rawPullRequest({
   reviews = [],
   threads = [],
   comments = [],
-  isCrossRepository = false,
+  headRepository = "gdg-jp/gdgjp",
   status = null,
 } = {}) {
   return {
@@ -62,7 +62,7 @@ function rawPullRequest({
     body: "",
     state: "OPEN",
     isDraft: false,
-    isCrossRepository,
+    headRepository: { nameWithOwner: headRepository },
     headRefOid: "head-sha",
     baseRefName: "main",
     author: { login: "alice" },
@@ -405,10 +405,19 @@ test("findings posted as PR comments take reactions and PR-level verdicts", () =
   assert.equal(done.gate.state, "success");
 });
 
-test("fork PRs fail the gate without starting the agent", () => {
-  const result = run({ isCrossRepository: true, labels: [LABEL] });
-  assert.equal(result.gate.state, "failure");
-  assert.equal(hasWork(result), false);
+test("fork PRs are reviewed like pull requests from this repository", () => {
+  const result = run({
+    headRepository: "someone/gdgjp",
+    labeledAt: ["2026-01-01T00:00:00Z"],
+    labels: [LABEL],
+  });
+  assert.equal(result.gate.state, "pending");
+  assert.equal(result.reviewRequested, true);
+  assert.equal(hasWork(result), true);
+  assert.equal(
+    parsePullRequest(rawPullRequest({ headRepository: "someone/gdgjp" })).headRepository,
+    "someone/gdgjp",
+  );
 });
 
 test("right-side diff lines include added and context lines only", () => {
@@ -1000,7 +1009,6 @@ test("pull requests into other bases do not share a head with this one", async (
           nodes: [
             { number: 7, headRefOid: "head-sha", baseRefName: "main" },
             { number: 8, headRefOid: "head-sha", baseRefName: "release" },
-            { number: 9, headRefOid: "head-sha", baseRefName: "main", isCrossRepository: true },
           ],
         },
       },

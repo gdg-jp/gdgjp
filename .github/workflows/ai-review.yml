@@ -1,14 +1,12 @@
 name: AI review
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, labeled, closed]
   pull_request_review_comment:
     types: [created]
   issue_comment:
     types: [created]
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -26,13 +24,13 @@ jobs:
   dispatch:
     name: Hand off to main
     if: >-
-      (github.event_name == 'pull_request'
+      (github.event_name == 'pull_request_target'
         || github.event_name == 'pull_request_review_comment'
         || github.event_name == 'issue_comment')
       && github.event.sender.type != 'Bot'
-      && (github.event.pull_request == null
+      && (github.event_name != 'pull_request_review_comment'
         || github.event.pull_request.head.repo.full_name == github.repository)
-      && (github.event_name != 'pull_request'
+      && (github.event_name != 'pull_request_target'
         || github.event.action != 'labeled'
         || github.event.label.name == 'E-code-review')
       && (github.event_name != 'issue_comment'
@@ -53,7 +51,7 @@ jobs:
   plan:
     name: Plan
     if: >-
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      github.event_name == 'workflow_dispatch'
       && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -132,8 +130,8 @@ jobs:
           GDG_CHAN_APP_ID: ${{ vars.GDG_CHAN_APP_ID }}
           GDG_CHAN_PRIVATE_KEY: ${{ secrets.GDG_CHAN_PRIVATE_KEY }}
           AI_REVIEW_SIGNING_KEY: ${{ secrets.AI_REVIEW_SIGNING_KEY }}
-          CODEX_MODEL: ${{ vars.CODEX_REVIEW_MODEL || 'gpt-6.2-astra' }}
-          CODEX_EFFORT: ${{ vars.CODEX_REVIEW_EFFORT || 'medium' }}
+          CODEX_MODEL: gpt-6.2-astra
+          CODEX_EFFORT: medium
           NUMBERS: ${{ needs.plan.outputs.numbers }}
         run: node .github/scripts/codex-review.mjs agent "$NUMBERS"
       - name: Store review sessions

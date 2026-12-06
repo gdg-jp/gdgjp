@@ -114,7 +114,12 @@ function newestFirst(items) {
   return [...items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }
 
-export async function fetchVerificationSummary({ actions, repository, headSha }) {
+export async function fetchVerificationSummary({
+  actions,
+  repository,
+  headRepository = repository,
+  headSha,
+}) {
   const runs = await actions.request(
     `/repos/${repository}/actions/runs?head_sha=${headSha}&event=pull_request&per_page=100`,
   );
@@ -124,7 +129,7 @@ export async function fetchVerificationSummary({ actions, repository, headSha })
         item.path === CI_WORKFLOW &&
         item.head_sha === headSha &&
         item.repository?.full_name === repository &&
-        item.head_repository?.full_name === repository,
+        item.head_repository?.full_name === headRepository,
     ),
   );
   if (!run) return { state: "missing", reason: `No CI run exists for ${headSha}` };
@@ -218,6 +223,7 @@ export class EvidenceLoader {
       found = await fetchVerificationSummary({
         actions: this.actions,
         repository: this.repository,
+        headRepository: pr.headRepository ?? this.repository,
         headSha: pr.headSha,
       });
     } catch (error) {
