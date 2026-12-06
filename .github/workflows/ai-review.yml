@@ -7,8 +7,6 @@ on:
     types: [created]
   issue_comment:
     types: [created]
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -53,7 +51,7 @@ jobs:
   plan:
     name: Plan
     if: >-
-      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      github.event_name == 'workflow_dispatch'
       && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

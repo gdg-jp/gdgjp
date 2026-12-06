@@ -30,7 +30,7 @@ for the head commit. A UI or state-machine change without evidence gets a findin
 other, and it resolves the same way.
 
 Replies, labels, and `/ai-review` comments start GDG-chan within a minute. GitHub sends
-no event for reactions, so a scheduled run picks them up within about ten minutes.
+no event for reactions, so after reacting, comment `/ai-review` to have GDG-chan check again.
 
 | Status | Meaning |
 | --- | --- |
@@ -98,9 +98,13 @@ Fork pull requests get the same review. Their checkout, preview, and Codex sandb
 ones above, so the fork's code runs only in the network-less app container, and the
 verification evidence comes from the CI run of the fork's head repository. GitHub gives a
 fork's `pull_request` workflow a read-only token, so its label and review-comment events
-cannot hand off to `main`; the scheduled run picks up the `E-code-review` label and
-responses within about ten minutes. A `/ai-review` comment starts GDG-chan within a minute,
-because `issue_comment` runs in this repository. Only responses from people with write
+cannot hand off to `main` themselves. When that run finishes,
+[`ai-review-relay.yml`](../../.github/workflows/ai-review-relay.yml) runs on `workflow_run`
+in this repository, finds the fork pull request by its head repository and commit, and
+starts `ai-review.yml` on `main` for it. The relay checks out nothing and has no secrets,
+only `actions: write`, so adding `E-code-review` to a fork pull request starts GDG-chan
+within a minute or two. A `/ai-review` comment starts GDG-chan directly, because
+`issue_comment` runs in this repository. Only responses from people with write
 access count, so a maintainer replies on a finding when the fork's author has fixed it.
 
 ## Verification evidence
@@ -199,11 +203,11 @@ evidence and it confirms that in the code.
   job. It has no secrets and only `actions: write`, and it starts the same workflow on
   `main` with `workflow_dispatch` and the pull request number. Code from the pull request
   never runs with a secret.
-- The dispatched run and the ten-minute schedule run the **Plan** and **Agent** jobs from
-  `main`, in the `ai-review` environment. Only `main` may deploy to that environment, so
-  its secrets are unavailable to any other branch's workflow. Plan publishes the status for
-  the pull request (or every open pull request on the schedule) and lists pull requests
-  with work. Agent runs Codex on them and posts the results.
+- The dispatched run runs the **Plan** and **Agent** jobs from `main`, in the
+  `ai-review` environment. Only `main` may deploy to that environment, so its secrets are
+  unavailable to any other branch's workflow. Plan publishes the status for the pull
+  request (or every open pull request when dispatched without one) and lists pull requests
+  with work. There is no scheduled run; GDG-chan starts only from these events. Agent runs Codex on them and posts the results.
 
 The environment holds:
 
