@@ -1,0 +1,744 @@
+import QRCode from "qrcode";
+import type { QrColorPalette } from "./m3-theme";
+import {
+  calculateBackgroundAlpha,
+  calculateBackgroundScale,
+  cosineZoomIn,
+  defaultSpring,
+  emphasizedInterpolate,
+} from "./motion";
+import {
+  type ShapeKind,
+  buildOrganicBackgroundPathD,
+  buildShapePathD,
+  getCachedBackgroundPath2D,
+  getCachedPath2D,
+} from "./shapes";
+import type { ErrorCorrectionLevel } from "./types";
+
+export type AnimationStyle =
+  | "none"
+  | "zoomIn"
+  | "emphasizedZoomIn"
+  | "springZoomIn"
+  | "rotateEmphasizedZoomIn";
+
+export type ColorSlot =
+  | "finder"
+  | "fgPrimary"
+  | "fgSecondary"
+  | "fgAccent"
+  | "bgDot1"
+  | "bgDot2"
+  | "bgDot3";
+
+export interface ShapeDescriptor {
+  col: number;
+  row: number;
+  w: number;
+  h: number;
+  kind: ShapeKind;
+  colorSlot: ColorSlot;
+  animationStyle: AnimationStyle;
+  startDelay: number;
+  duration: number;
+  initialRotation: number;
+  skipStartProgress: number;
+}
+
+export interface AmbientDot {
+  nx: number;
+  ny: number;
+  nr: number;
+  colorSlot: "bgDot1" | "bgDot2" | "bgDot3";
+  phase: number;
+  wiggleAmp: number;
+}
+
+export interface MaterialQrPlan {
+  content: string;
+  ecLevel: ErrorCorrectionLevel;
+  size: number;
+  matrix: boolean[][];
+  finderShapes: ShapeDescriptor[];
+  dataShapes: ShapeDescriptor[];
+  backgroundShapes: ShapeDescriptor[];
+  ambientDots: AmbientDot[];
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick<T>(arr: readonly T[], rng: () => number): T {
+  return arr[Math.floor(rng() * arr.length)];
+}
+
+function shuffle<T>(arr: readonly T[], rng: () => number): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+const S1_SHAPES: readonly ShapeKind[] = ["s1_circle", "s1_drop", "s1_square"];
+const LARGE_SQUARE_SHAPES: readonly ShapeKind[] = [
+  "square_circle",
+  "square_clover",
+  "square_hexagonal",
+  "square_meteoroid",
+  "square_wiggle_star",
+];
+const FINDER_CENTER_SHAPES: readonly ShapeKind[] = [
+  "square_hexagonal",
+  "square_meteoroid",
+  "square_wiggle_star",
+];
+const FG_MAIN_SLOTS: readonly ColorSlot[] = ["fgPrimary", "fgSecondary"];
+const BG_DOT_SLOTS: readonly ("bgDot1" | "bgDot2" | "bgDot3")[] = ["bgDot1", "bgDot2", "bgDot3"];
+
+function generateAmbientDots(rng: () => number): AmbientDot[] {
+  const dots: AmbientDot[] = [];
+  const regions = [
+    { xMin: 0.28, xMax: 0.72, yMin: 0.085, yMax: 0.145 },
+    { xMin: 0.28, xMax: 0.72, yMin: 0.855, yMax: 0.915 },
+    { xMin: 0.085, xMax: 0.145, yMin: 0.28, yMax: 0.72 },
+    { xMin: 0.855, xMax: 0.915, yMin: 0.28, yMax: 0.72 },
+  ];
+
+  for (const r of regions) {
+    for (let i = 0; i < 6; i++) {
+      const nx = r.xMin + rng() * (r.xMax - r.xMin);
+      const ny = r.yMin + rng() * (r.yMax - r.yMin);
+      if (Math.hypot(nx - 0.5, ny - 0.5) > 0.43) continue;
+      dots.push({
+        nx,
+        ny,
+        nr: 0.008 + rng() * 0.009,
+        colorSlot: pick(BG_DOT_SLOTS, rng),
+        phase: rng() * Math.PI * 2,
+        wiggleAmp: 0.003 + rng() * 0.004,
+      });
+    }
+  }
+  return dots;
+}
+
+export function buildMaterialQrPlan(
+  content: string,
+  ecLevel: ErrorCorrectionLevel,
+  patternSeed: number,
+): MaterialQrPlan | null {
+  if (!content) return null;
+
+  const qr = QRCode.create(content, { errorCorrectionLevel: ecLevel });
+  const n = qr.modules.size;
+  const matrix: boolean[][] = Array.from({ length: n }, (_, row) =>
+    Array.from({ length: n }, (_, col) => Boolean(qr.modules.get(row, col))),
+  );
+  const created: boolean[][] = Array.from({ length: n }, () => Array(n).fill(false));
+  const rng = mulberry32(patternSeed);
+
+  const finderShapes: ShapeDescriptor[] = [];
+  const dataShapes: ShapeDescriptor[] = [];
+  const backgroundShapes: ShapeDescriptor[] = [];
+
+  const isForeground = (col: number, row: number) => matrix[row][col];
+
+  const markCreated = (col: number, row: number, w: number, h: number) => {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        created[row + dy][col + dx] = true;
+      }
+    }
+  };
+
+  const blockIsFreeAndForeground = (col: number, row: number, w: number, h: number) => {
+    if (col + w > n || row + h > n) return false;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        if (created[row + dy][col + dx] || !isForeground(col + dx, row + dy)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const ratioToCenter = (col: number, row: number, w: number, h: number) => {
+    const half = n * 0.5;
+    const maxDist = Math.SQRT2 * half;
+    const dx = col + w * 0.5 - half;
+    const dy = row + h * 0.5 - half;
+    return Math.hypot(dx, dy) / maxDist;
+  };
+
+  const calcStartDelay = (col: number, row: number, w: number, h: number) => {
+    const base = Math.floor(ratioToCenter(col, row, w, h) * 1000);
+    const jitter = w === 1 && h === 1 ? 0 : Math.floor(rng() * 400);
+    return base + jitter;
+  };
+
+  const pickFgColorSlot = (w: number, h: number): ColorSlot => {
+    if (h === 1) {
+      const accentChances = [0.2, 0.04, 0.01, 0];
+      const chance = accentChances[w - 1] ?? 0;
+      if (rng() <= chance) return "fgAccent";
+    }
+    return pick(FG_MAIN_SLOTS, rng);
+  };
+
+  const addShape = (
+    list: ShapeDescriptor[],
+    col: number,
+    row: number,
+    w: number,
+    h: number,
+    kind: ShapeKind,
+    colorSlot: ColorSlot,
+    opts: Partial<
+      Pick<
+        ShapeDescriptor,
+        "animationStyle" | "startDelay" | "duration" | "initialRotation" | "skipStartProgress"
+      >
+    > = {},
+  ) => {
+    list.push({
+      col,
+      row,
+      w,
+      h,
+      kind,
+      colorSlot,
+      animationStyle: opts.animationStyle ?? "springZoomIn",
+      startDelay: opts.startDelay ?? calcStartDelay(col, row, w, h),
+      duration: opts.duration ?? 1000,
+      initialRotation: opts.initialRotation ?? 0,
+      skipStartProgress: opts.skipStartProgress ?? 0,
+    });
+    markCreated(col, row, w, h);
+  };
+
+  const finderCorners: Array<[number, number]> = [
+    [0, 0],
+    [n - 7, 0],
+    [0, n - 7],
+  ];
+  for (const [cx, cy] of finderCorners) {
+    addShape(finderShapes, cx, cy, 7, 7, "finder_ring", "finder", {
+      animationStyle: "emphasizedZoomIn",
+      startDelay: 833,
+      duration: 834,
+    });
+  }
+
+  const centerKinds = shuffle(FINDER_CENTER_SHAPES, rng);
+  const finderCenters: Array<[number, number]> = [
+    [2, 2],
+    [n - 5, 2],
+    [2, n - 5],
+  ];
+  finderCenters.forEach(([cx, cy], idx) => {
+    addShape(finderShapes, cx, cy, 3, 3, centerKinds[idx % centerKinds.length], "finder", {
+      animationStyle: "rotateEmphasizedZoomIn",
+      startDelay: 1167,
+      duration: 1667,
+    });
+  });
+
+  for (const sqSize of [3, 2]) {
+    for (let row = 0; row <= n - sqSize; row++) {
+      for (let col = 0; col <= n - sqSize; col++) {
+        if (blockIsFreeAndForeground(col, row, sqSize, sqSize)) {
+          addShape(
+            dataShapes,
+            col,
+            row,
+            sqSize,
+            sqSize,
+            pick(LARGE_SQUARE_SHAPES, rng),
+            pickFgColorSlot(sqSize, sqSize),
+            {
+              animationStyle: "springZoomIn",
+              initialRotation: Math.floor(rng() * 4),
+            },
+          );
+        }
+      }
+    }
+  }
+
+  const createHorizontalBar = (col: number, row: number, barLen: number) => {
+    if (barLen <= 2 || (barLen === 3 && rng() < 0.5)) {
+      addShape(dataShapes, col, row, barLen, 1, "bar_capsule", pickFgColorSlot(barLen, 1), {
+        animationStyle: "springZoomIn",
+      });
+      return;
+    }
+
+    if (rng() > 0.5) {
+      addShape(dataShapes, col, row, 1, 1, "s1_semi_circle", pickFgColorSlot(1, 1), {
+        animationStyle: "zoomIn",
+        skipStartProgress: 0.3,
+      });
+      addShape(
+        dataShapes,
+        col + 1,
+        row,
+        barLen - 1,
+        1,
+        "bar_half_capsule",
+        pickFgColorSlot(barLen - 1, 1),
+        {
+          animationStyle: "springZoomIn",
+        },
+      );
+    } else {
+      addShape(
+        dataShapes,
+        col,
+        row,
+        barLen - 1,
+        1,
+        "bar_half_capsule",
+        pickFgColorSlot(barLen - 1, 1),
+        {
+          animationStyle: "springZoomIn",
+          initialRotation: 2,
+        },
+      );
+      addShape(dataShapes, col + barLen - 1, row, 1, 1, "s1_semi_circle", pickFgColorSlot(1, 1), {
+        animationStyle: "zoomIn",
+        initialRotation: 2,
+        skipStartProgress: 0.3,
+      });
+    }
+  };
+
+  const createVerticalBar = (col: number, row: number, barLen: number) => {
+    addShape(dataShapes, col, row, 1, barLen, "bar_capsule", pickFgColorSlot(1, barLen), {
+      animationStyle: "springZoomIn",
+    });
+  };
+
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col <= n - 4; col++) {
+      if (blockIsFreeAndForeground(col, row, 4, 1)) {
+        createHorizontalBar(col, row, 4);
+      }
+    }
+  }
+
+  for (const barLen of [3, 2]) {
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        if (created[row][col] || !isForeground(col, row)) continue;
+        const tryH = () => {
+          if (blockIsFreeAndForeground(col, row, barLen, 1)) {
+            createHorizontalBar(col, row, barLen);
+          }
+        };
+        const tryV = () => {
+          if (blockIsFreeAndForeground(col, row, 1, barLen)) {
+            createVerticalBar(col, row, barLen);
+          }
+        };
+        if (rng() < 0.5) {
+          tryH();
+          tryV();
+        } else {
+          tryV();
+          tryH();
+        }
+      }
+    }
+  }
+
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (!created[row][col] && isForeground(col, row)) {
+        addShape(dataShapes, col, row, 1, 1, pick(S1_SHAPES, rng), pickFgColorSlot(1, 1), {
+          animationStyle: "zoomIn",
+          skipStartProgress: 0.3,
+          initialRotation: Math.floor(rng() * 4),
+        });
+      }
+    }
+  }
+
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (!created[row][col] && !isForeground(col, row)) {
+        const delay = 83 + Math.floor(1250 * ratioToCenter(col, row, 1, 1));
+        addShape(backgroundShapes, col, row, 1, 1, pick(S1_SHAPES, rng), pick(BG_DOT_SLOTS, rng), {
+          animationStyle: "emphasizedZoomIn",
+          startDelay: delay,
+          skipStartProgress: 0.3,
+        });
+      }
+    }
+  }
+
+  return {
+    content,
+    ecLevel,
+    size: n,
+    matrix,
+    finderShapes,
+    dataShapes,
+    backgroundShapes,
+    ambientDots: generateAmbientDots(rng),
+  };
+}
+
+function resolveColor(slot: ColorSlot, palette: QrColorPalette): string {
+  switch (slot) {
+    case "finder":
+    case "fgPrimary":
+      return palette.primaryForeground;
+    case "fgSecondary":
+      return palette.secondaryForeground;
+    case "fgAccent":
+      return palette.accentForeground;
+    case "bgDot1":
+      return palette.backgroundDot1;
+    case "bgDot2":
+      return palette.backgroundDot2;
+    case "bgDot3":
+      return palette.backgroundDot3;
+  }
+}
+
+interface DrawTransform {
+  visible: boolean;
+  scale: number;
+  extraRotationDeg: number;
+}
+
+function computeShapeTransform(
+  shape: ShapeDescriptor,
+  elapsedMs: number,
+  animate: boolean,
+): DrawTransform {
+  if (!animate) {
+    return { visible: true, scale: 1, extraRotationDeg: 0 };
+  }
+  if (elapsedMs < shape.startDelay) {
+    return { visible: false, scale: 0, extraRotationDeg: 0 };
+  }
+  const local = elapsedMs - shape.startDelay;
+  const dur = shape.duration > 0 ? shape.duration : 1000;
+
+  switch (shape.animationStyle) {
+    case "none":
+      return { visible: true, scale: 1, extraRotationDeg: 0 };
+    case "zoomIn": {
+      if (local / dur < shape.skipStartProgress) {
+        return { visible: false, scale: 0, extraRotationDeg: 0 };
+      }
+      if (local <= dur) {
+        return { visible: true, scale: cosineZoomIn(local / dur), extraRotationDeg: 0 };
+      }
+      return { visible: true, scale: 1, extraRotationDeg: 0 };
+    }
+    case "emphasizedZoomIn": {
+      if (local / dur < shape.skipStartProgress) {
+        return { visible: false, scale: 0, extraRotationDeg: 0 };
+      }
+      if (local <= dur) {
+        return {
+          visible: true,
+          scale: emphasizedInterpolate(local / dur),
+          extraRotationDeg: 0,
+        };
+      }
+      return { visible: true, scale: 1, extraRotationDeg: 0 };
+    }
+    case "springZoomIn": {
+      if (local > 1500) {
+        return { visible: true, scale: 1, extraRotationDeg: 0 };
+      }
+      return {
+        visible: true,
+        scale: Math.max(0, defaultSpring.positionAtMs(local)),
+        extraRotationDeg: 0,
+      };
+    }
+    case "rotateEmphasizedZoomIn": {
+      const continuousSpin = ((local - dur) * 360) / 4410;
+      if (local <= dur) {
+        const progress = emphasizedInterpolate(local / dur);
+        return {
+          visible: true,
+          scale: progress,
+          extraRotationDeg: progress * 180 + continuousSpin,
+        };
+      }
+      return {
+        visible: true,
+        scale: 1,
+        extraRotationDeg: continuousSpin,
+      };
+    }
+  }
+}
+
+function drawShapeDescriptor(
+  ctx: CanvasRenderingContext2D,
+  shape: ShapeDescriptor,
+  originX: number,
+  originY: number,
+  moduleSize: number,
+  elapsedMs: number,
+  animate: boolean,
+  palette: QrColorPalette,
+): void {
+  const tr = computeShapeTransform(shape, elapsedMs, animate);
+  if (!tr.visible || tr.scale <= 0.001) return;
+
+  const w = shape.w * moduleSize;
+  const h = shape.h * moduleSize;
+  const cx = originX + (shape.col + shape.w * 0.5) * moduleSize;
+  const cy = originY + (shape.row + shape.h * 0.5) * moduleSize;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  const totalAngleRad = ((shape.initialRotation * 90 + tr.extraRotationDeg) * Math.PI) / 180;
+  if (totalAngleRad !== 0) {
+    ctx.rotate(totalAngleRad);
+  }
+  if (tr.scale !== 1) {
+    ctx.scale(tr.scale, tr.scale);
+  }
+  ctx.translate(-w * 0.5, -h * 0.5);
+
+  ctx.fillStyle = resolveColor(shape.colorSlot, palette);
+  const path = getCachedPath2D(shape.kind, w, h);
+  if (shape.kind === "finder_ring") {
+    ctx.fill(path, "evenodd");
+  } else {
+    ctx.fill(path);
+  }
+  ctx.restore();
+}
+
+export interface RenderOptions {
+  animate: boolean;
+  standardMode: boolean;
+}
+
+export function renderMaterialQrFrame(
+  ctx: CanvasRenderingContext2D,
+  plan: MaterialQrPlan,
+  canvasSize: number,
+  elapsedMs: number,
+  palette: QrColorPalette,
+  options: RenderOptions,
+): void {
+  ctx.clearRect(0, 0, canvasSize, canvasSize);
+
+  if (options.standardMode) {
+    renderStandardQrOnCanvas(ctx, plan.matrix, canvasSize);
+    return;
+  }
+
+  const bgScale = options.animate ? calculateBackgroundScale(elapsedMs) : 1;
+  const bgAlpha = options.animate ? calculateBackgroundAlpha(elapsedMs) : 1;
+
+  if (bgScale > 0.001 && bgAlpha > 0.001) {
+    ctx.save();
+    ctx.globalAlpha = bgAlpha;
+    ctx.translate(canvasSize * 0.5, canvasSize * 0.5);
+    ctx.scale(bgScale, bgScale);
+    ctx.translate(-canvasSize * 0.5, -canvasSize * 0.5);
+
+    ctx.fillStyle = palette.backgroundSurface;
+    ctx.fill(getCachedBackgroundPath2D(canvasSize));
+
+    const tSec = options.animate ? elapsedMs / 1000 : 0;
+    for (const dot of plan.ambientDots) {
+      const dx = Math.sin(tSec * 1.4 + dot.phase) * dot.wiggleAmp * canvasSize;
+      const dy = Math.cos(tSec * 1.1 + dot.phase * 1.3) * dot.wiggleAmp * canvasSize;
+      const r = dot.nr * canvasSize * (1 + 0.08 * Math.sin(tSec * 1.8 + dot.phase));
+      ctx.fillStyle = resolveColor(dot.colorSlot, palette);
+      ctx.beginPath();
+      ctx.arc(dot.nx * canvasSize + dx, dot.ny * canvasSize + dy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const qrArea = canvasSize * 0.62;
+  const moduleSize = qrArea / plan.size;
+  const originX = (canvasSize - qrArea) * 0.5;
+  const originY = (canvasSize - qrArea) * 0.5;
+
+  for (const shape of plan.backgroundShapes) {
+    drawShapeDescriptor(
+      ctx,
+      shape,
+      originX,
+      originY,
+      moduleSize,
+      elapsedMs,
+      options.animate,
+      palette,
+    );
+  }
+
+  for (const shape of plan.dataShapes) {
+    drawShapeDescriptor(
+      ctx,
+      shape,
+      originX,
+      originY,
+      moduleSize,
+      elapsedMs,
+      options.animate,
+      palette,
+    );
+  }
+
+  for (const shape of plan.finderShapes) {
+    drawShapeDescriptor(
+      ctx,
+      shape,
+      originX,
+      originY,
+      moduleSize,
+      elapsedMs,
+      options.animate,
+      palette,
+    );
+  }
+}
+
+export function renderStandardQrOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  matrix: boolean[][],
+  canvasSize: number,
+): void {
+  const n = matrix.length;
+  const quietZone = 4;
+  const total = n + quietZone * 2;
+  const mod = canvasSize / total;
+
+  const r = canvasSize * 0.08;
+  ctx.save();
+  ctx.fillStyle = "#FFFFFF";
+  ctx.beginPath();
+  ctx.roundRect(0, 0, canvasSize, canvasSize, r);
+  ctx.fill();
+
+  ctx.fillStyle = "#000000";
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (matrix[row][col]) {
+        const x = Math.floor((col + quietZone) * mod);
+        const y = Math.floor((row + quietZone) * mod);
+        const w = Math.ceil((col + quietZone + 1) * mod) - x;
+        const h = Math.ceil((row + quietZone + 1) * mod) - y;
+        ctx.fillRect(x, y, w, h);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+export function exportQrToSvg(
+  plan: MaterialQrPlan,
+  palette: QrColorPalette,
+  standardMode: boolean,
+  exportSize = 1000,
+): string {
+  if (standardMode) {
+    const n = plan.size;
+    const quietZone = 4;
+    const total = n + quietZone * 2;
+    const mod = exportSize / total;
+    const rects: string[] = [];
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        if (plan.matrix[row][col]) {
+          const x = ((col + quietZone) * mod).toFixed(2);
+          const y = ((row + quietZone) * mod).toFixed(2);
+          const s = (mod + 0.15).toFixed(2);
+          rects.push(`<rect x="${x}" y="${y}" width="${s}" height="${s}"/>`);
+        }
+      }
+    }
+    return [
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${exportSize} ${exportSize}" width="${exportSize}" height="${exportSize}">`,
+      `  <rect width="${exportSize}" height="${exportSize}" rx="${(exportSize * 0.08).toFixed(1)}" fill="#FFFFFF"/>`,
+      `  <g fill="#000000">${rects.join("")}</g>`,
+      "</svg>",
+    ].join("\n");
+  }
+
+  const qrArea = exportSize * 0.62;
+  const moduleSize = qrArea / plan.size;
+  const originX = (exportSize - qrArea) * 0.5;
+  const originY = (exportSize - qrArea) * 0.5;
+
+  const bgPath = buildOrganicBackgroundPathD(exportSize);
+  const ambientMarkup = plan.ambientDots
+    .map(
+      (dot) =>
+        `<circle cx="${(dot.nx * exportSize).toFixed(2)}" cy="${(dot.ny * exportSize).toFixed(2)}" r="${(dot.nr * exportSize).toFixed(2)}" fill="${resolveColor(dot.colorSlot, palette)}"/>`,
+    )
+    .join("\n    ");
+
+  const shapeToSvg = (shape: ShapeDescriptor) => {
+    const w = shape.w * moduleSize;
+    const h = shape.h * moduleSize;
+    const cx = originX + (shape.col + shape.w * 0.5) * moduleSize;
+    const cy = originY + (shape.row + shape.h * 0.5) * moduleSize;
+    const rot = shape.initialRotation * 90;
+    const transform =
+      rot !== 0
+        ? `translate(${cx.toFixed(2)} ${cy.toFixed(2)}) rotate(${rot}) translate(${(-w * 0.5).toFixed(2)} ${(-h * 0.5).toFixed(2)})`
+        : `translate(${(cx - w * 0.5).toFixed(2)} ${(cy - h * 0.5).toFixed(2)})`;
+    const d = buildShapePathD(shape.kind, w, h);
+    const fillRule = shape.kind === "finder_ring" ? ' fill-rule="evenodd"' : "";
+    return `<path d="${d}" fill="${resolveColor(shape.colorSlot, palette)}"${fillRule} transform="${transform}"/>`;
+  };
+
+  const allShapes = [...plan.backgroundShapes, ...plan.dataShapes, ...plan.finderShapes]
+    .map(shapeToSvg)
+    .join("\n    ");
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${exportSize} ${exportSize}" width="${exportSize}" height="${exportSize}">`,
+    `  <path d="${bgPath}" fill="${palette.backgroundSurface}"/>`,
+    `  <g id="ambient-dots">\n    ${ambientMarkup}\n  </g>`,
+    `  <g id="qr-modules">\n    ${allShapes}\n  </g>`,
+    "</svg>",
+  ].join("\n");
+}
+
+export function exportQrToPngDataUrl(
+  plan: MaterialQrPlan,
+  palette: QrColorPalette,
+  standardMode: boolean,
+  exportSize = 1200,
+): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = exportSize;
+  canvas.height = exportSize;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  renderMaterialQrFrame(ctx, plan, exportSize, 4000, palette, {
+    animate: false,
+    standardMode,
+  });
+  return canvas.toDataURL("image/png");
+}

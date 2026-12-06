@@ -1,0 +1,38 @@
+{
+  "name": "@gdgjp/qr",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "react-router build",
+    "dev": "react-router dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "wrangler types && react-router typegen && node ../../node_modules/@typescript/native/bin/tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@gdgjp/gdg-lib": "workspace:*",
+    "@material/material-color-utilities": "^0.4.0",
+    "isbot": "^5.1.17",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router": "~7.14.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "~1.46.0",
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "@playwright/test": "^1.49.1",
+    "@react-router/dev": "~7.14.2",
+    "@types/node": "^22",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.0.1",
+    "@types/react-dom": "^19.0.2",
+    "typescript": "^5.7.2",
+    "vite": "^8.3.3",
+    "vitest": "^4.1.10",
+    "wrangler": "~4.113.0"
+  }
+}

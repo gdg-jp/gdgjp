@@ -31,11 +31,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useFetcher, useNavigation } from "react-router";
+import { Link, useFetcher, useNavigation, useRouteLoaderData } from "react-router";
 import type { UserChapter } from "~/features/auth/chapter.server";
 import type { ApiLinksActionData } from "~/features/links/link-http.types";
 import type { LinkVisibility } from "~/features/links/link-record";
 import { previewImageSrc } from "~/features/links/preview-image";
+import { buildQrAppUrl } from "~/features/links/qr-url";
 import { shortDomainLabel } from "~/features/links/short-url";
 import { generateRandomSlug } from "~/features/links/slug";
 import { TagCombobox } from "~/features/tags/components/tag-combobox";
@@ -191,9 +192,11 @@ function CreateLinkForm({
   const isBusy = isSubmitting || isUploadingImage;
   const isFetchingOgp = ogpFetcher.state !== "idle";
 
+  const rootData = useRouteLoaderData<{ qrAppUrl?: string }>("root");
   const previewSlug = slug || "preview";
   const apexShortUrl = `https://${shortHost}/${previewSlug}`;
   const shortDisplay = isGoLinkDomain ? `go/${previewSlug}` : `${shortHost}/${previewSlug}`;
+  const qrCustomizeUrl = buildQrAppUrl(apexShortUrl, rootData?.qrAppUrl, title || shortDisplay);
   const previewHost = hostnameOf(destinationUrl);
 
   function fetchOgpNow(url = destinationUrl) {
@@ -621,6 +624,12 @@ function CreateLinkForm({
               />
             </div>
             <p className="break-all text-center font-mono text-xs text-muted">{shortDisplay}</p>
+            <Button asChild variant="outline" size="sm" className="w-full">
+              <a href={qrCustomizeUrl} target="_blank" rel="noopener noreferrer">
+                <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
+                Customize &amp; Download
+              </a>
+            </Button>
           </div>
 
           <div className="space-y-3">
