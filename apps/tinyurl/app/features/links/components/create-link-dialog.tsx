@@ -69,6 +69,8 @@ export function campaignLinkDefaults(option?: CampaignChannelOption) {
   };
 }
 
+const SLUG_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
 function hostnameOf(url: string): string {
   try {
     return new URL(url).hostname;
@@ -196,7 +198,9 @@ function CreateLinkForm({
   const previewSlug = slug || "preview";
   const apexShortUrl = `https://${shortHost}/${previewSlug}`;
   const shortDisplay = isGoLinkDomain ? `go/${previewSlug}` : `${shortHost}/${previewSlug}`;
-  const qrCustomizeUrl = buildQrAppUrl(apexShortUrl, rootData?.qrAppUrl, title || shortDisplay);
+  const qrCustomizeUrl = SLUG_PATTERN.test(slug)
+    ? buildQrAppUrl(apexShortUrl, rootData?.qrAppUrl, title || shortDisplay)
+    : null;
   const previewHost = hostnameOf(destinationUrl);
 
   function fetchOgpNow(url = destinationUrl) {
@@ -624,12 +628,31 @@ function CreateLinkForm({
               />
             </div>
             <p className="break-all text-center font-mono text-xs text-muted">{shortDisplay}</p>
-            <Button asChild variant="outline" size="sm" className="w-full">
-              <a href={qrCustomizeUrl} target="_blank" rel="noopener noreferrer">
-                <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
-                Customize &amp; Download
-              </a>
-            </Button>
+            {qrCustomizeUrl ? (
+              <Button asChild variant="outline" size="sm" fullWidth>
+                <a href={qrCustomizeUrl} target="_blank" rel="noopener noreferrer">
+                  <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
+                  Customize &amp; Download
+                </a>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  fullWidth
+                  disabled
+                  aria-describedby="create-qr-customize-hint"
+                >
+                  <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
+                  Customize &amp; Download
+                </Button>
+                <p id="create-qr-customize-hint" className="text-center text-xs text-muted">
+                  Enter or generate a short link to customize its QR code.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="space-y-3">

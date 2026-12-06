@@ -488,7 +488,7 @@ export default function EditLink({ loaderData, actionData }: Route.ComponentProp
                 />
               </div>
               <p className="break-all text-center font-mono text-xs text-muted">{apexShortUrl}</p>
-              <Button asChild variant="outline" size="sm" className="w-full">
+              <Button asChild variant="outline" size="sm" fullWidth>
                 <a href={qrCustomizeUrl} target="_blank" rel="noopener noreferrer">
                   <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
                   Customize &amp; Download
