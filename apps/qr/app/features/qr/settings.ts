@@ -7,7 +7,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeTab: "wifi",
   seedColor: "#1B6EF3",
   themeMode: "system",
-  colorVariant: "expressive",
+  colorVariant: "vibrant",
   ecLevel: "M",
   highContrastQr: false,
   animateQr: true,

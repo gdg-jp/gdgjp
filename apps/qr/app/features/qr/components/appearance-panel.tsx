@@ -14,9 +14,9 @@ interface AppearancePanelProps {
 }
 
 const VARIANT_OPTIONS: ReadonlyArray<{ value: ColorVariant; label: string }> = [
-  { value: "expressive", label: "Expressive" },
-  { value: "tonalSpot", label: "Tonal" },
   { value: "vibrant", label: "Vibrant" },
+  { value: "tonalSpot", label: "Tonal" },
+  { value: "expressive", label: "Expressive" },
 ];
 
 const EC_OPTIONS: ReadonlyArray<{ value: ErrorCorrectionLevel; label: string }> = [

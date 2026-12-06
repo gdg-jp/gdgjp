@@ -5,7 +5,7 @@ export function escapeWifiQrField(value: string): string {
   let result = "";
   for (let i = 0; i < value.length; i++) {
     const ch = value[i];
-    if (ch === "\\" || ch === "," || ch === ";" || ch === ":") {
+    if (ch === "\\" || ch === "," || ch === ";" || ch === ":" || ch === '"') {
       result += "\\";
     }
     result += ch;

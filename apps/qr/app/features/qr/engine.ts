@@ -8,13 +8,17 @@ import {
   emphasizedInterpolate,
 } from "./motion";
 import {
+  COOKIE_HALF_RATIO,
   type ShapeKind,
   buildOrganicBackgroundPathD,
   buildShapePathD,
+  cookieNormalizedRadius,
   getCachedBackgroundPath2D,
   getCachedPath2D,
 } from "./shapes";
 import type { ErrorCorrectionLevel } from "./types";
+
+const QR_AREA_RATIO = 0.77;
 
 export type AnimationStyle =
   | "none"
@@ -49,7 +53,8 @@ export interface ShapeDescriptor {
 export interface AmbientDot {
   nx: number;
   ny: number;
-  nr: number;
+  ns: number;
+  alpha: number;
   colorSlot: "bgDot1" | "bgDot2" | "bgDot3";
   phase: number;
   wiggleAmp: number;
@@ -92,40 +97,58 @@ function shuffle<T>(arr: readonly T[], rng: () => number): T[] {
 const S1_SHAPES: readonly ShapeKind[] = ["s1_circle", "s1_drop", "s1_square"];
 const LARGE_SQUARE_SHAPES: readonly ShapeKind[] = [
   "square_circle",
-  "square_clover",
-  "square_hexagonal",
-  "square_meteoroid",
+  "square_circle",
+  "square_circle",
   "square_wiggle_star",
+  "square_hexagonal",
+  "square_clover",
 ];
 const FINDER_CENTER_SHAPES: readonly ShapeKind[] = [
-  "square_hexagonal",
-  "square_meteoroid",
   "square_wiggle_star",
+  "square_hexagonal",
+  "square_circle",
 ];
 const FG_MAIN_SLOTS: readonly ColorSlot[] = ["fgPrimary", "fgSecondary"];
 const BG_DOT_SLOTS: readonly ("bgDot1" | "bgDot2" | "bgDot3")[] = ["bgDot1", "bgDot2", "bgDot3"];
 
-function generateAmbientDots(rng: () => number): AmbientDot[] {
+function generateAmbientDots(n: number, rng: () => number): AmbientDot[] {
   const dots: AmbientDot[] = [];
-  const regions = [
-    { xMin: 0.28, xMax: 0.72, yMin: 0.085, yMax: 0.145 },
-    { xMin: 0.28, xMax: 0.72, yMin: 0.855, yMax: 0.915 },
-    { xMin: 0.085, xMax: 0.145, yMin: 0.28, yMax: 0.72 },
-    { xMin: 0.855, xMax: 0.915, yMin: 0.28, yMax: 0.72 },
-  ];
+  const origin = (1 - QR_AREA_RATIO) * 0.5;
+  const modNorm = QR_AREA_RATIO / n;
+  const dotSize = modNorm * 0.8;
+  const edgeMargin = modNorm * 0.7;
+  const padCells = 3;
 
-  for (const r of regions) {
-    for (let i = 0; i < 6; i++) {
-      const nx = r.xMin + rng() * (r.xMax - r.xMin);
-      const ny = r.yMin + rng() * (r.yMax - r.yMin);
-      if (Math.hypot(nx - 0.5, ny - 0.5) > 0.43) continue;
+  for (let row = -padCells; row < n + padCells; row++) {
+    for (let col = -padCells; col < n + padCells; col++) {
+      if (row >= 0 && row < n && col >= 0 && col < n) continue;
+
+      const distCol = col < 0 ? -col : col >= n ? col - n + 1 : 0;
+      const distRow = row < 0 ? -row : row >= n ? row - n + 1 : 0;
+      const ring = Math.max(distCol, distRow);
+      const keepChance = ring === 1 ? 0.42 : ring === 2 ? 0.26 : 0.16;
+      if (rng() > keepChance) continue;
+
+      const jitterX = (rng() - 0.5) * 0.36;
+      const jitterY = (rng() - 0.5) * 0.36;
+      const nx = origin + (col + 0.5 + jitterX) * modNorm;
+      const ny = origin + (row + 0.5 + jitterY) * modNorm;
+
+      const dx = nx - 0.5;
+      const dy = ny - 0.5;
+      const r = Math.hypot(dx, dy);
+      const maxR = COOKIE_HALF_RATIO * cookieNormalizedRadius(Math.atan2(dy, dx)) - edgeMargin;
+      if (r > maxR) continue;
+
+      const fade = Math.min(1, (maxR - r) / (modNorm * 1.8));
       dots.push({
         nx,
         ny,
-        nr: 0.008 + rng() * 0.009,
+        ns: dotSize,
+        alpha: 0.5 + 0.5 * fade,
         colorSlot: pick(BG_DOT_SLOTS, rng),
         phase: rng() * Math.PI * 2,
-        wiggleAmp: 0.003 + rng() * 0.004,
+        wiggleAmp: modNorm * (0.08 + rng() * 0.08),
       });
     }
   }
@@ -188,10 +211,8 @@ export function buildMaterialQrPlan(
   };
 
   const pickFgColorSlot = (w: number, h: number): ColorSlot => {
-    if (h === 1) {
-      const accentChances = [0.2, 0.04, 0.01, 0];
-      const chance = accentChances[w - 1] ?? 0;
-      if (rng() <= chance) return "fgAccent";
+    if (w === 1 && h === 1 && rng() <= 0.16) {
+      return "fgAccent";
     }
     return pick(FG_MAIN_SLOTS, rng);
   };
@@ -324,20 +345,54 @@ export function buildMaterialQrPlan(
   };
 
   const createVerticalBar = (col: number, row: number, barLen: number) => {
-    addShape(dataShapes, col, row, 1, barLen, "bar_capsule", pickFgColorSlot(1, barLen), {
-      animationStyle: "springZoomIn",
-    });
+    if (barLen <= 2 || (barLen === 3 && rng() < 0.5)) {
+      addShape(dataShapes, col, row, 1, barLen, "bar_capsule", pickFgColorSlot(1, barLen), {
+        animationStyle: "springZoomIn",
+      });
+      return;
+    }
+
+    if (rng() > 0.5) {
+      addShape(dataShapes, col, row, 1, 1, "s1_semi_circle", pickFgColorSlot(1, 1), {
+        animationStyle: "zoomIn",
+        initialRotation: 1,
+        skipStartProgress: 0.3,
+      });
+      addShape(
+        dataShapes,
+        col,
+        row + 1,
+        1,
+        barLen - 1,
+        "bar_half_capsule",
+        pickFgColorSlot(1, barLen - 1),
+        {
+          animationStyle: "springZoomIn",
+        },
+      );
+    } else {
+      addShape(
+        dataShapes,
+        col,
+        row,
+        1,
+        barLen - 1,
+        "bar_half_capsule",
+        pickFgColorSlot(1, barLen - 1),
+        {
+          animationStyle: "springZoomIn",
+          initialRotation: 2,
+        },
+      );
+      addShape(dataShapes, col, row + barLen - 1, 1, 1, "s1_semi_circle", pickFgColorSlot(1, 1), {
+        animationStyle: "zoomIn",
+        initialRotation: 3,
+        skipStartProgress: 0.3,
+      });
+    }
   };
 
-  for (let row = 0; row < n; row++) {
-    for (let col = 0; col <= n - 4; col++) {
-      if (blockIsFreeAndForeground(col, row, 4, 1)) {
-        createHorizontalBar(col, row, 4);
-      }
-    }
-  }
-
-  for (const barLen of [3, 2]) {
+  for (const barLen of [4, 3, 2]) {
     for (let row = 0; row < n; row++) {
       for (let col = 0; col < n; col++) {
         if (created[row][col] || !isForeground(col, row)) continue;
@@ -395,7 +450,7 @@ export function buildMaterialQrPlan(
     finderShapes,
     dataShapes,
     backgroundShapes,
-    ambientDots: generateAmbientDots(rng),
+    ambientDots: generateAmbientDots(n, rng),
   };
 }
 
@@ -568,16 +623,19 @@ export function renderMaterialQrFrame(
     for (const dot of plan.ambientDots) {
       const dx = Math.sin(tSec * 1.4 + dot.phase) * dot.wiggleAmp * canvasSize;
       const dy = Math.cos(tSec * 1.1 + dot.phase * 1.3) * dot.wiggleAmp * canvasSize;
-      const r = dot.nr * canvasSize * (1 + 0.08 * Math.sin(tSec * 1.8 + dot.phase));
+      const s = dot.ns * canvasSize * (1 + 0.05 * Math.sin(tSec * 1.6 + dot.phase));
+      const x = dot.nx * canvasSize + dx - s * 0.5;
+      const y = dot.ny * canvasSize + dy - s * 0.5;
+      ctx.globalAlpha = bgAlpha * dot.alpha;
       ctx.fillStyle = resolveColor(dot.colorSlot, palette);
       ctx.beginPath();
-      ctx.arc(dot.nx * canvasSize + dx, dot.ny * canvasSize + dy, r, 0, Math.PI * 2);
+      ctx.roundRect(x, y, s, s, s * 0.28);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  const qrArea = canvasSize * 0.62;
+  const qrArea = canvasSize * QR_AREA_RATIO;
   const moduleSize = qrArea / plan.size;
   const originX = (canvasSize - qrArea) * 0.5;
   const originY = (canvasSize - qrArea) * 0.5;
@@ -684,17 +742,20 @@ export function exportQrToSvg(
     ].join("\n");
   }
 
-  const qrArea = exportSize * 0.62;
+  const qrArea = exportSize * QR_AREA_RATIO;
   const moduleSize = qrArea / plan.size;
   const originX = (exportSize - qrArea) * 0.5;
   const originY = (exportSize - qrArea) * 0.5;
 
   const bgPath = buildOrganicBackgroundPathD(exportSize);
   const ambientMarkup = plan.ambientDots
-    .map(
-      (dot) =>
-        `<circle cx="${(dot.nx * exportSize).toFixed(2)}" cy="${(dot.ny * exportSize).toFixed(2)}" r="${(dot.nr * exportSize).toFixed(2)}" fill="${resolveColor(dot.colorSlot, palette)}"/>`,
-    )
+    .map((dot) => {
+      const s = dot.ns * exportSize;
+      const x = (dot.nx * exportSize - s * 0.5).toFixed(2);
+      const y = (dot.ny * exportSize - s * 0.5).toFixed(2);
+      const r = (s * 0.28).toFixed(2);
+      return `<rect x="${x}" y="${y}" width="${s.toFixed(2)}" height="${s.toFixed(2)}" rx="${r}" fill="${resolveColor(dot.colorSlot, palette)}" opacity="${dot.alpha.toFixed(2)}"/>`;
+    })
     .join("\n    ");
 
   const shapeToSvg = (shape: ShapeDescriptor) => {

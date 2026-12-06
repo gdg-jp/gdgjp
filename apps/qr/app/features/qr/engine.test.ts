@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildMaterialQrPlan, exportQrToSvg } from "./engine";
 import { generateM3Theme } from "./m3-theme";
+import { buildShapePathD, cookieNormalizedRadius } from "./shapes";
 
 describe("material QR engine", () => {
   it("covers every module cell exactly once across finder, data, and background shapes", () => {
@@ -34,12 +35,29 @@ describe("material QR engine", () => {
       }
     }
     expect(plan.finderShapes).toHaveLength(6);
+    const centerKinds = plan.finderShapes
+      .filter((s) => s.kind !== "finder_ring")
+      .map((s) => s.kind);
+    expect(new Set(centerKinds)).toEqual(
+      new Set(["square_wiggle_star", "square_hexagonal", "square_circle"]),
+    );
     expect(plan.ambientDots.length).toBeGreaterThan(0);
+  });
+
+  it("uses circular finder rings and a 4-sided indented cookie background", () => {
+    const ringPath = buildShapePathD("finder_ring", 70, 70);
+    expect(ringPath).toContain("A 35 35");
+    expect(ringPath).toContain("A 25 25");
+
+    const waistRadius = cookieNormalizedRadius(0);
+    const cornerRadius = cookieNormalizedRadius(Math.PI / 4);
+    expect(cornerRadius).toBeGreaterThan(waistRadius + 0.25);
+    expect(cookieNormalizedRadius(Math.PI / 2)).toBeCloseTo(waistRadius, 4);
   });
 
   it("exports valid SVG markup in both Material 3 and standard modes", () => {
     const plan = buildMaterialQrPlan("https://gdgs.jp/demo", "M", 123);
-    const theme = generateM3Theme("#1B6EF3", false, "expressive", false);
+    const theme = generateM3Theme("#1B6EF3", false, "vibrant", false);
     expect(plan).not.toBeNull();
     if (!plan) return;
 
@@ -47,6 +65,7 @@ describe("material QR engine", () => {
     expect(m3Svg).toContain("<svg ");
     expect(m3Svg).toContain('id="qr-modules"');
     expect(m3Svg).toContain('fill-rule="evenodd"');
+    expect(m3Svg).toContain("<rect ");
 
     const classicSvg = exportQrToSvg(plan, theme.qrColors, true, 800);
     expect(classicSvg).toContain("<svg ");

@@ -3,7 +3,7 @@ import { escapeWifiQrField, formatWifiQrPayload, getSecurityLabel } from "./wifi
 
 describe("wifi-formatter", () => {
   it("escapes special QR delimiter characters matching AOSP WifiNetworkConfig", () => {
-    expect(escapeWifiQrField("a\\b;c,d:e")).toBe("a\\\\b\\;c\\,d\\:e");
+    expect(escapeWifiQrField('a\\b;c,d:e"f')).toBe('a\\\\b\\;c\\,d\\:e\\"f');
     expect(escapeWifiQrField("normal-ssid_123")).toBe("normal-ssid_123");
     expect(escapeWifiQrField("")).toBe("");
   });
