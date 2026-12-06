@@ -97,14 +97,11 @@ requests into other branches get no status and no review.
 Fork pull requests get the same review. Their checkout, preview, and Codex sandbox are the
 ones above, so the fork's code runs only in the network-less app container, and the
 verification evidence comes from the CI run of the fork's head repository. GitHub gives a
-fork's `pull_request` workflow a read-only token, so its label and review-comment events
-cannot hand off to `main` themselves. When that run finishes,
-[`ai-review-relay.yml`](../../.github/workflows/ai-review-relay.yml) runs on `workflow_run`
-in this repository, finds the fork pull request by its head repository and commit, and
-starts `ai-review.yml` on `main` for it. The relay checks out nothing and has no secrets,
-only `actions: write`, so adding `E-code-review` to a fork pull request starts GDG-chan
-within a minute or two. A `/ai-review` comment starts GDG-chan directly, because
-`issue_comment` runs in this repository. Only responses from people with write
+fork's `pull_request_review_comment` workflow a read-only token, so a reply on a finding
+in a fork pull request cannot hand off to `main`; comment `/ai-review` instead. Pull
+request events, including the `E-code-review` label, arrive as `pull_request_target`, which
+runs `main`'s workflow in this repository, so a fork pull request starts GDG-chan the same
+way as any other. The Hand off to main job checks out nothing, so no fork code runs there. Only responses from people with write
 access count, so a maintainer replies on a finding when the fork's author has fixed it.
 
 ## Verification evidence
