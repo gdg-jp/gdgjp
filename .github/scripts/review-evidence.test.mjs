@@ -213,6 +213,26 @@ test("the summary is read only from this repository's CI run for the exact head"
   assert.ok(actions.calls[1].includes("/actions/runs/3/artifacts"));
 });
 
+test("a fork pull request's summary is read only from the CI run of its head repository", async () => {
+  const archive = zip([["verification-summary.json", JSON.stringify(summary())]]);
+  const actions = fakeActions({
+    runs: [ciRun(8, { head_repository: { full_name: "someone/gdgjp" } }), ciRun(3)],
+    artifacts: {
+      3: [{ id: 30, name: EVIDENCE_ARTIFACT, expired: false, size_in_bytes: archive.length }],
+      8: [{ id: 80, name: EVIDENCE_ARTIFACT, expired: false, size_in_bytes: archive.length }],
+    },
+    archives: { 30: archive, 80: archive },
+  });
+  const found = await fetchVerificationSummary({
+    actions,
+    repository,
+    headRepository: "someone/gdgjp",
+    headSha: head,
+  });
+  assert.equal(found.state, "available");
+  assert.equal(found.artifactUrl, `https://github.com/${repository}/actions/runs/8/artifacts/80`);
+});
+
 test("a running, finished-without-summary, or absent CI run is not evidence", async () => {
   const pending = await fetchVerificationSummary({
     actions: fakeActions({ runs: [ciRun(4, { status: "in_progress" })] }),

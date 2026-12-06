@@ -91,8 +91,16 @@ only through MCP tool calls, which Codex starts outside the sandbox. The sandbox
 confirms that the sandbox cannot connect to the Docker socket.
 
 GDG-chan gates only pull requests into `main`, the branch the ruleset protects. Pull
-requests into other branches get no status and no review. Fork pull requests do not get
-GDG-chan reviews; a bypass actor merges them after a human review.
+requests into other branches get no status and no review.
+
+Fork pull requests get the same review. Their checkout, preview, and Codex sandbox are the
+ones above, so the fork's code runs only in the network-less app container, and the
+verification evidence comes from the CI run of the fork's head repository. GitHub gives a
+fork's `pull_request` workflow a read-only token, so its label and review-comment events
+cannot hand off to `main`; the scheduled run picks up the `E-code-review` label and
+responses within about ten minutes. A `/ai-review` comment starts GDG-chan within a minute,
+because `issue_comment` runs in this repository. Only responses from people with write
+access count, so a maintainer replies on a finding when the fork's author has fixed it.
 
 ## Verification evidence
 
