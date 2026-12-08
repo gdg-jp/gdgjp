@@ -67,8 +67,10 @@ DO 名 = `trackId`（`env.AIZUCHI_TRACK.getByName(trackId)`）。DO 内 SQLite:
 ```sql
 CREATE TABLE comments ( id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL );
 CREATE TABLE posters  ( poster_id TEXT PRIMARY KEY, last_post_at INTEGER NOT NULL DEFAULT 0, last_react_at INTEGER NOT NULL DEFAULT 0 );
-CREATE TABLE track_state ( id INTEGER PRIMARY KEY CHECK (id = 1), stopped INTEGER NOT NULL DEFAULT 0, token_generation INTEGER NOT NULL DEFAULT 1 );
+CREATE TABLE track_state ( id INTEGER PRIMARY KEY CHECK (id = 1), stopped INTEGER NOT NULL DEFAULT 0, token_generation INTEGER NOT NULL DEFAULT 1, purged INTEGER NOT NULL DEFAULT 0 );
 ```
+
+**`track_state` の初期化契約**: `track_state` は `id = 1` の 1 行だけを使う単一行テーブルだが、`CREATE TABLE` は行を作らない。コンストラクタの `blockConcurrencyWhile` でスキーマ適用の**直後に** `INSERT OR IGNORE INTO track_state (id) VALUES (1)` を実行し、どの RPC・どの WS 受理よりも先に既定値の行（`stopped = 0`, `token_generation = 1`, `purged = 0`）が必ず存在する状態にする。ハイバネーションからの復帰も新しいインスタンスのコンストラクタを通るため、同じ契約で守られる。`getStopped()`・世代比較（§3）・`purged` 判定は「行が無いかもしれない」分岐を持たず、常に `id = 1` の行を読む。
 
 RPC メソッド:
 
@@ -77,7 +79,7 @@ RPC メソッド:
 - `dump(): Comment[]` — 全コメントを古い順で、一度に全件返す（上限は設けない。60 文字 × 高々数千件の規模）。運営 UI の CSV エクスポート用（`00-overview.md` §9.2）
 - `setStopped(stopped: boolean): void` — `track_state` 更新 + `{type:"stopped"}` ブロードキャスト。停止中はコメントもリアクションも拒否する
 - `getStopped(): boolean` — 運営 UI の表示用
-- `purge(): void` — 全データ削除 + 全 WS クローズ。**冪等**にする（未初期化・purge 済みの DO に呼んでも安全）。トラック削除とイベント削除の両方の action から呼ぶ（配線は §3）
+- `purge(): void` — `comments` / `posters` を全削除し、`track_state.purged = 1` の tombstone を立て、全 WS をクローズする。purged 後の DO は以後の `post` / `react` を永続的に拒否し、upgrade も受理しない（詳細は §3）。**冪等**にする（未初期化・purge 済みの DO に呼んでも安全）。トラック削除とイベント削除の両方の action から呼ぶ（配線は §3）
 - `rotateTokenGeneration(generation: number): void` — `view_token` 再発行時のトークン世代更新（§3）。`track_state.token_generation` を更新し、それより古い世代で受理済みの WS をすべて閉じる
 
 WebSocket:
@@ -93,25 +95,26 @@ WebSocket:
 
 **トークン世代（`view_token` 再発行と WS 接続の競合対策）**: Worker での D1 照合と DO での接続受理は別処理なので、「旧トークンの照合後、DO が upgrade を受け取る前に再発行が完了する」競合では、照合済みの旧接続が切断対象から漏れ得る。これを防ぐため、トークンに世代番号を付け、世代の判定を single-threaded な DO 内に直列化する:
 
-- **D1**: `migrations/0003_token_generation.sql` で `tracks` に `view_token_generation INTEGER NOT NULL DEFAULT 1` を追加する。再発行 action は `view_token` の差し替えと `view_token_generation = view_token_generation + 1` を**同一 UPDATE** で行い、そのあと DO の `rotateTokenGeneration(新世代)` を呼ぶ
-- **DO の接続受理**（`fetch()`）: Worker が渡した世代 `g` を `track_state.token_generation`（現在世代）と比較する。`g <` 現在世代なら受理せず即クローズ（照合済みの旧世代接続が世代更新後に到着するケース）。`g ==` 現在世代なら受理し、`serializeAttachment` で世代をソケットに刻む（ハイバネーション後も判定できるように）。`g >` 現在世代なら「D1 更新後・`rotateTokenGeneration` 失敗」の自己修復として現在世代を `g` に進め、古い世代のソケットを閉じてから受理する
+- **D1**: `migrations/0003_track_lifecycle.sql` で `tracks` に `view_token_generation INTEGER NOT NULL DEFAULT 1` を追加する（同じマイグレーションで削除用の `deleting` 列も足す — 後述）。再発行 action は `view_token` の差し替えと `view_token_generation = view_token_generation + 1` を**同一 UPDATE** で行い、そのあと DO の `rotateTokenGeneration(新世代)` を呼ぶ
+- **DO の接続受理**（`fetch()`）: Worker が渡した世代 `g` を `track_state.token_generation`（現在世代。§2 の初期化契約により行は必ず存在し、ハイバネーション復帰後も安全に読める）と比較する。`g <` 現在世代なら受理せず即クローズ（照合済みの旧世代接続が世代更新後に到着するケース）。`g ==` 現在世代なら受理し、`serializeAttachment` で世代をソケットに刻む（ハイバネーション後も判定できるように）。`g >` 現在世代なら「D1 更新後・`rotateTokenGeneration` 失敗」の自己修復として現在世代を `g` に進め、古い世代のソケットを閉じてから受理する
 - **`rotateTokenGeneration(generation)`**: 現在世代を更新し、attachment の世代がそれより古いソケットをすべて閉じる。世代更新・旧接続の切断・接続受理はすべて同一 DO 内のイベントとして直列化されるため、どの順で到着しても旧世代の接続は生き残らない
 - 再発行 action が D1 更新後・DO 呼び出し前に失敗した場合は、旧接続がまだ生きている可能性を UI 文言どおりに扱えないので、action はエラーを返し再実行を促す（再実行は冪等: 世代がさらに進むだけ）
 
-**削除時の DO purge 配線**（Stage 02 の削除 action に本ステージで足す）:
+**削除時の DO purge 配線**（Stage 02 の削除 action に本ステージで足す）。素朴な「purge → D1 DELETE」には、(a) purge と行 DELETE のあいだに**照合済みの投稿 action や WS upgrade が DO に遅れて到着し、空の DO が書き戻し・再接続で蘇る**、(b) **イベント削除の進行中に新しいトラックが作られて消し漏れる**、という競合がある。これを塞ぐため、削除は **D1 で先に遮断 → DO を purge（tombstone）→ D1 行 DELETE** の 3 段で行う:
 
-- **トラック削除**: `purge()` → 成功後に D1 の `tracks` 行を DELETE。この順なら purge が失敗しても行が残り、削除をそのまま再実行できる
-- **イベント削除**: D1 の CASCADE は各トラック DO の `purge()` を呼ばないため、CASCADE に任せない。action は (1) `SELECT id FROM tracks WHERE event_id = ?` で**子トラック ID を先に確保**し、(2) 各子に対して「`purge()` → `tracks` 行 DELETE」をトラック削除と同じ順で繰り返し、(3) 全子が消えてから `events` 行を DELETE する。途中で purge が失敗したら action はエラーを返す。残った子は D1 に行が残っているので、削除の再実行で続きから消せる（`purge` は冪等なので二重呼び出しも安全）
-- purge と行 DELETE のあいだに投稿や WS 再接続が滑り込むと DO が一瞬蘇り得るが、直後の行 DELETE で以後の投稿 action と `/ws` 照合が `404` になるため増え続けない。このミリ秒級の窓の残渣は許容する（§4 の「幽霊 DO」対策と同じ整理。再試行可能性 — 行が残っている限り削除をやり直せる — のほうを優先する）
+- **D1 側の遮断（`deleting` フラグ）**: `migrations/0003_track_lifecycle.sql` で `events` と `tracks` に `deleting INTEGER NOT NULL DEFAULT 0` を追加する。投稿 action の存在確認・`/ws` の照合・CSV の所属確認（§4・§5）はすべて `deleting = 0` の行だけを有効とみなし（`WHERE … AND deleting = 0`。以降、本書の「存在確認」はこの条件を含む）、トラック作成 action は親イベントの `deleting = 0` を `INSERT … SELECT` の同一文で検証して deleting 中の親には挿入されない形にする。フラグを立てた時点で、以後に始まる照合・新規作成はすべて遮断される
+- **DO 側の遮断（tombstone）**: `purge()` は `track_state.purged = 1` を立てて残す（§2）。purged が立った DO は `post` / `react` を拒否し、`fetch()` の upgrade も受理せず即クローズするため、`deleting` を立てる**前に**照合を通過していた要求が遅れて到着しても書き戻されない。tombstone として `track_state` 1 行だけが永続的に残るが、空テーブルと同程度のサイズであり許容する
+- **トラック削除**: (1) `UPDATE tracks SET deleting = 1 WHERE id = ?` → (2) `purge()` → (3) `tracks` 行 DELETE。どこで失敗しても行が残っているので削除をそのまま再実行でき、(1)(2) はともに冪等
+- **イベント削除**: D1 の CASCADE は各トラック DO の `purge()` を呼ばないため、CASCADE に任せない。action は (1) `UPDATE events SET deleting = 1 WHERE id = ?` と `UPDATE tracks SET deleting = 1 WHERE event_id = ?` で新規トラック作成と全子への新規照合を遮断し、(2) `SELECT id FROM tracks WHERE event_id = ?` で**子トラック ID を確保**して、各子に対して「`purge()` → `tracks` 行 DELETE」をトラック削除と同じ順で繰り返し、(3) 全子が消えてから `events` 行を DELETE する。途中で purge が失敗したら action はエラーを返す。残った子は D1 に行が残っているので、削除の再実行で続きから消せる（`deleting` 更新と `purge` は冪等なので二重実行も安全）
 
 ### 4. 投稿ページ（`/t/:trackId`）
 
 - `routes/t/post.tsx` — 公開ページ（認証なし）。loader で D1 からトラック名を引き（無ければ `404`）、DO から `stopped` を取得して表示
-- action: **まず D1 でトラックの存在を確認し、無ければ `404`**（loader だけに置くと、削除後も開きっぱなしの投稿ページや action 直叩きで投稿が通ってしまう。`purge` 済みの DO は ost 方式のコンストラクタがスキーマを再適用するため、`getByName` された瞬間に空の状態で蘇る — DO 側では「削除済み」を表現できない）→ `posterId` Cookie（無ければ `crypto.randomUUID()` を発行し httpOnly Cookie で設定、有効期限 1 日）→ `AIZUCHI_TRACK.post(posterId, text)` → `PostResult` をそのまま返す
+- action: **まず D1 でトラックの存在（`deleting = 0` を含む — §3）を確認し、無ければ `404`**（loader だけに置くと、削除後も開きっぱなしの投稿ページや action 直叩きで投稿が通ってしまう。D1 照合が第一の門で、`purge` 済み DO の tombstone — §3 — は照合をすり抜けた遅延到着を止める最後の砦、という役割分担）→ `posterId` Cookie（無ければ `crypto.randomUUID()` を発行し httpOnly Cookie で設定、有効期限 1 日）→ `AIZUCHI_TRACK.post(posterId, text)` → `PostResult` をそのまま返す
 - UX は元実装 `poster.mjs` を踏襲: 残り文字数カウンタ（`n / 60`）、エラー文言（「60文字を超えています。あと n 文字削ってください」「連投はできません。少し待ってください」「いまは受付を停止しています」）、送信成功で入力クリア
 - 入力欄の下に `REACTION_EMOJI` から生成したボタン行を置く。タップで即送信する。コメントと同じ action に intent（`comment` / `react`）で分岐し、`posterId` Cookie の発行は action の冒頭で両経路共通に行う。`ReactResult` も `PostResult` と同様にそのまま返し、`cooldown` / `stopped` の文言はコメントと使い回す（`invalid-emoji` は通常の UI からは起きないので汎用エラーでよい）
 - 送信後 `REACTION_COOLDOWN_MS` のあいだボタンを無効化し、サーバー側の拒否と二重に守る。受付停止中は入力欄と一緒にボタン行も無効化する
-- **受付再開時の自動復帰**: 観客端末は WS を購読しないため、`{type:"stopped"}` の解除は届かない。停止表示中（loader の `stopped` が真、または直前の `PostResult` / `ReactResult` が `stopped`）のあいだだけ、`useRevalidator` + `setInterval` で **15 秒ごとに loader を再検証**し、`stopped` が偽に戻ったらフォームとボタン行を自動で再有効化する。受付中はポーリングしない（数百台の観客端末が常時ポーリングする状態を作らない）。手動リロードを復帰の前提にしない
+- **受付再開時の自動復帰**: 観客端末は WS を購読しないため、`{type:"stopped"}` の解除は届かない。停止表示中（loader の `stopped` が真、または直前の `PostResult` / `ReactResult` が `stopped`）のあいだだけ、`useRevalidator` + `setInterval` で **15 秒ごとに loader を再検証**し、`stopped` が偽に戻ったらフォームとボタン行を自動で再有効化する。受付中はポーリングしない（数百台の観客端末が常時ポーリングする状態を作らない）。手動リロードを復帰の前提にしない。**disabled 判定とエラー表示は最新の loader の `stopped` を正とする**: actionData の `stopped` エラーは「送信した時点で停止中だった」記録にすぎず、再検証後もそのまま残り続ける。再検証で loader の `stopped` が偽に戻ったら、過去の actionData に `stopped` エラーが残っていてもフォームとボタン行の disabled を解除し、停止エラーの表示もクリアする（stale な actionData を fresh な loader 状態より優先しない）
 - スマホ前提のシンプルな 1 カラム。デザインシステムのトークンに従うが、`AppShell` / アカウントメニューは載せない（観客にサインイン導線を見せない）
 
 ### 5. 運営 UI への受付停止トグルとコメント CSV（Stage 02 画面への追記）
@@ -138,7 +141,7 @@ WebSocket:
 - `workers/aizuchi-track.ts`, `workers/aizuchi-track-schema.ts`（新規）
 - `workers/app.ts`（`/ws` upgrade 振り分けと `X-Token-Generation` の受け渡しを追加）
 - `wrangler.toml`（durable_objects, migrations, run_worker_first）
-- `migrations/0003_token_generation.sql`（新規。`tracks.view_token_generation`）、`schema.sql`（`migrate:local` で再生成）
+- `migrations/0003_track_lifecycle.sql`（新規。`tracks.view_token_generation` と `events.deleting` / `tracks.deleting`）、`schema.sql`（`migrate:local` で再生成）
 - `types/env.d.ts`（`AIZUCHI_TRACK` binding）→ `cf-typegen` 再実行
 - `app/features/track/{protocol.ts,protocol.test.ts,post.server.ts,post.server.test.ts,poster-cookie.server.ts,comments-csv.ts,comments-csv.test.ts}`（新規）
 - `app/routes/t/post.tsx`（新規）+ 投稿フォーム・リアクションボタンのコンポーネント（`app/features/track/` 配下に併置）
@@ -156,8 +159,8 @@ WebSocket:
 2. 61 文字・2 秒以内の連投・`stopped` 中の投稿がそれぞれの `reason` で拒否され、投稿ページに文言が出る
 3. 受付停止トグルで、接続中のクライアントに `{type:"stopped"}` が届く
 4. 不正な `token` での `/ws` が `404` になる
-5. トラック削除後、その DO への投稿が `404` になり、接続中の WS が閉じる
-6. **イベント削除で、全子トラックの行・コメント・投稿者データが消え、各トラックに接続中の WS が閉じる**（複数トラックを持つイベントで確認）
+5. トラック削除後、その DO への投稿が `404` になり、接続中の WS が閉じる。purge 済み（tombstone）の DO は直接の `post` / upgrade も受理しない
+6. **イベント削除で、全子トラックの行・コメント・投稿者データが消え、各トラックに接続中の WS が閉じる**（複数トラックを持つイベントで確認）。削除中（`deleting = 1`）のイベントには新しいトラックを作れない
 7. **`view_token` 再発行後、旧トークンで張られた WS（再発行と前後して到着した照合済み接続を含む）が残らない**
 8. 投稿ページの絵文字タップで WS 購読クライアントに `{type:"reaction"}` が届き、0.5 秒以内の連打は拒否される
 9. 運営画面の「コメント CSV」で全コメントが古い順にダウンロードでき、未ログインではダウンロードできない
@@ -181,11 +184,13 @@ pnpm ci:quick
   - 同一 `posterId` の 2 秒以内連投は `cooldown`、別 `posterId` は通る（**レート制限が投稿者単位であること** — トラック単位に誤実装すると会場全体で 2 秒に 1 件しか流れなくなる）
   - `stopped` 中は `stopped`、解除後に通る
   - **D1 からトラックを削除した後の投稿 action が `404` になる**（幽霊 DO への投稿経路を塞ぐ）
+  - **tombstone**: `purge` 済みの DO への `post` / `react` / upgrade が拒否される（D1 照合を通過済みの遅延到着要求を模す）。`track_state` の初期化契約により、未初期化の DO への `getStopped` / `purge` / 世代比較も安全に動く
+  - **`deleting` 遮断**: `deleting = 1` のトラックは投稿 action・`/ws` 照合・CSV が `404` になり、`deleting = 1` のイベントへのトラック作成が拒否される
   - `hello` の `recent` が直近 20 件・古い順であること（DO の挙動なので、型定数しか持たない `protocol.test.ts` ではなくここで検証する）
   - `react` は `REACTION_EMOJI` 外の値を `invalid-emoji` で拒否し、**コメントとリアクションのレート制限が互いに独立である**こと（直前に投稿した人がすぐリアクションできる、の逆も）
   - `dump` が全コメントを古い順で返し、リアクションを含まないこと
   - **トークン世代の直列化**: (a) 旧世代で照合済みの接続が `rotateTokenGeneration` **後**に DO へ到着すると受理されない、(b) rotate **前**に受理済みの旧世代接続が rotate で閉じる、(c) 現行世代の接続は rotate 後も残る、(d) 現在世代より大きい世代の接続は自己修復として世代を進めて受理される
-  - **イベント削除**: 複数トラックを持つイベントの削除で全子 DO の `purge` が呼ばれ、D1 の行が残らない。子の purge が途中で失敗した場合に残りの行が消えず、削除の再実行で完了する（`purge` の冪等性を含む）
+  - **イベント削除**: 複数トラックを持つイベントの削除で全子 DO の `purge` が呼ばれ、D1 の行が残らない。子の purge が途中で失敗した場合に残りの行が消えず、削除の再実行で完了する（`purge` と `deleting` 更新の冪等性を含む）。削除の進行中に同じイベントへの新規トラック作成が拒否される
 - **`comments-csv.test.ts`**: カンマ・改行・`"` 入りの `text` が RFC 4180 で正しくクォートされ、`=` 始まりのセルに `'` が付くこと
 - **e2e**: 投稿 → WS 受信の疎通（Playwright から生 WebSocket を張る）。未ログインで CSV ルートに到達できないこと。受付停止 → 再開後、開いたままの投稿ページが再検証で復帰して投稿できること（インターバルはテスト用に短縮可能にしておく）
 

@@ -73,7 +73,7 @@ CREATE INDEX tracks_event_idx ON tracks (event_id);
 | `/events/:eventId` | `routes/events/detail.tsx` | トラック一覧 + トラック作成（name ≤40）。各トラックに投稿 URL の QR・URL コピー・stage URL コピー・`view_token` 再発行・削除。`requireUserWithChapter` |
 
 - イベントは全チャプターメンバーに全件見せる（`00-overview.md` §4。mc / screen と同じ構え）
-- 削除は confirm ダイアログ必須。イベント削除はトラックごと消える旨を明示（本ステージでは `ON DELETE CASCADE` でよい。Stage 03 で DO が増えたら、イベント削除は子トラック ID を先に確保して各 DO を `purge` する手順に差し替える — Stage 03 Design §3）
+- 削除は confirm ダイアログ必須。イベント削除はトラックごと消える旨を明示（本ステージでは `ON DELETE CASCADE` でよい。Stage 03 で DO が増えたら、イベント・トラックに `deleting` を立てて新規作成と照合を遮断してから、子トラック ID を確保して各 DO を `purge` する手順に差し替える — Stage 03 Design §3）
 - `view_token` 再発行の意味（古い overlay URL が無効になる）を UI 上の説明文に書く。Stage 03 以降、再発行は既存 WS 接続の切断も伴うが、その配線は Stage 03 の担当
 
 ### 4. バリデーション

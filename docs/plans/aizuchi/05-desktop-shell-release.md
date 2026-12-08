@@ -36,7 +36,7 @@
   - `desktop/package.json` に `electron` と `@electron/packager` を devDependencies として追加し、`start`（`electron main.cjs`）と `pack`（`node scripts/pack-app.mjs`）の scripts を定義する
   - `desktop/package-lock.json` を生成してコミットする（**無いと CI の `npm ci` が失敗する**）
   - アイコン資産は元実装の `assets/icon/`（desktop/ の外）にあるので `desktop/assets/` へコピーし、`pack-app.mjs` のパス（元は cwd=リポジトリルート前提で `dir: 'desktop'`、`icon: 'assets/icon/…'`）を **cwd=desktop/ 前提に書き換える**
-  - **配布対象アーキテクチャの変更**: 元実装の `--all` は `platform: ['darwin','win32'] × arch: ['arm64','x64']` で、macOS だけで arm64 / x64 の 2 つの zip ができる。固定 URL へ 302 する `/download/mac`（§3）では利用者の CPU に合う方を選べないため、移植版の `--all` は **macOS は `arch: 'universal'`（@electron/packager が `@electron/universal` で arm64 + x64 を 1 つの .app に束ねる）、Windows は `x64` の計 2 資産**に変更する。Universal を選ぶ理由: (1) シェルは native module を持たない（元実装の設計コメントどおり）ので packager の universal 合成がそのまま使える、(2) ブラウザからは Mac の CPU を確実に判定できず（`navigator.platform` は arm でも `MacIntel`）、ダウンロード画面で CPU を選ばせるのは「自分の Mac の CPU を知らない利用者」に判断を押し付ける、(3) 固定 1 リンクの `/download/mac` 設計（§3）と「アプリを入手」ボタン 1 個の UX を保てる。代償は zip サイズ約 2 倍だが、更新がほぼ発生しない 1 回きりのダウンロードなので許容する。`--all` なしは従来どおり現在の OS / CPU のみ（ローカル検証用）
+  - **配布対象アーキテクチャの変更**: 元実装の `--all` は `platform: ['darwin','win32'] × arch: ['arm64','x64']` で、macOS だけで arm64 / x64 の 2 つの zip ができる。固定 URL へ 302 する `/download/mac`（§3）では利用者の CPU に合う方を選べないため、移植版の `--all` は **macOS は `arch: 'universal'`（@electron/packager が `@electron/universal` で arm64 + x64 を 1 つの .app に束ねる）、Windows は `x64` の計 2 資産**に変更する。このとき `platform: ['darwin','win32']` と `arch: ['universal','x64']` を**一度の `packager()` 呼び出しに同時に渡してはならない** — 配列は直積で展開されるため、`win32/universal` や `darwin/x64` といった意図しない組み合わせまで生成される。`--all` は **`packager({ platform: 'darwin', arch: 'universal' })` と `packager({ platform: 'win32', arch: 'x64' })` の 2 回の呼び出しに分けて**順に実行し、出力を狙った 2 資産だけにする。Universal を選ぶ理由: (1) シェルは native module を持たない（元実装の設計コメントどおり）ので packager の universal 合成がそのまま使える、(2) ブラウザからは Mac の CPU を確実に判定できず（`navigator.platform` は arm でも `MacIntel`）、ダウンロード画面で CPU を選ばせるのは「自分の Mac の CPU を知らない利用者」に判断を押し付ける、(3) 固定 1 リンクの `/download/mac` 設計（§3）と「アプリを入手」ボタン 1 個の UX を保てる。代償は zip サイズ約 2 倍だが、更新がほぼ発生しない 1 回きりのダウンロードなので許容する。`--all` なしは従来どおり現在の OS / CPU のみ（ローカル検証用）
   - **移植元ライセンスの同梱**: `danmaku-slide` ルートの MIT `LICENSE` を `desktop/LICENSE` としてコピーする（`desktop/` 一式がこのライセンスの適用対象のため。Web 側移植コードの `apps/aizuchi/LICENSE.danmaku-slide` は Stage 04 で配置済み）。`pack-app.mjs` の zip 工程で、**macOS は `.app` と並べて、Windows はアプリフォルダ直下に `LICENSE` を入れて**から固め、配布物のすべての複製に著作権表示が残るようにする（asar 内にも `dir` 直下のファイルとして入るが、利用者が開けない場所だけに置かない）
 - **pnpm workspace の glob は `apps/*`（1 階層）なので `apps/aizuchi/desktop/` は workspace に入らず、Electron（約 250MB）は通常の `pnpm install` に乗らない。** この性質を壊さないこと（`pnpm-workspace.yaml` に glob を足さない）
 - `main.cjs` の変更点:
@@ -47,7 +47,7 @@
 ### 2. リリース CI（`.github/workflows/release-aizuchi-shell.yml`）
 
 - トリガー: タグ `aizuchi-shell/v*` の push のみ。**他のタグ・ブランチでは動かない**（モノレポの他アプリのリリース運用と衝突させない）
-- ジョブ: `runs-on: macos-latest` 1 本。`apps/aizuchi/desktop/` で `npm ci` → **`npm run pack -- --all`** で mac と Windows を両方ビルドする（**`--all` を落とさない**: 元実装の pack-app.mjs は `--all` なしだと `process.platform` / `process.arch` だけを対象にするため、macOS ランナーで `npm run pack` を実行しても Windows の zip が生成されない）。それぞれ **zip に固める（元実装どおり。dmg は作らない**— pack-app.mjs に dmg 生成は存在しない）→ **Release へ添付する前に、期待する全資産（`dist/<name>-darwin-universal.zip` と `dist/<name>-win32-x64.zip` — §1 の配布対象）が存在することを `test -f` 等で検査し、欠けていたらジョブを失敗させる** → `softprops/action-gh-release`（または `gh release create`）でそのタグの Release に添付。`permissions: contents: write`
+- ジョブ: `runs-on: macos-latest` 1 本。`apps/aizuchi/desktop/` で `npm ci` → **`npm run pack -- --all`** で mac と Windows を両方ビルドする（**`--all` を落とさない**: 元実装の pack-app.mjs は `--all` なしだと `process.platform` / `process.arch` だけを対象にするため、macOS ランナーで `npm run pack` を実行しても Windows の zip が生成されない）。それぞれ **zip に固める（元実装どおり。dmg は作らない**— pack-app.mjs に dmg 生成は存在しない）→ **Release へ添付する前に、期待する全資産（`dist/<name>-darwin-universal.zip` と `dist/<name>-win32-x64.zip` — §1 の配布対象）が存在することを `test -f` 等で検査し、欠けていたらジョブを失敗させる。あわせて `dist/` の zip がこの 2 つだけであることも検査し、直積展開（§1）の復活を検知する** → `softprops/action-gh-release`（または `gh release create`）でそのタグの Release に添付。`permissions: contents: write`
 - Release の本文テンプレートに**無署名バイナリの初回起動手順**を含める。macOS は **`xattr -cr <app>`（ターミナル 1 行）を正とする** — 元実装の pack-app.mjs 自身が「Sequoia 以降、右クリック→開く は効かない」と明記している。右クリック→開くは旧 macOS 向けの補助として添える。Windows は SmartScreen の「詳細情報→実行」
 - モノレポ CI（`run-ci.mjs` / `changed-workspaces.mjs`）には **desktop/ を登録しない**。`biome.json` が desktop/ を対象にする場合は ignore に加える（vanilla CJS のため）
 
@@ -73,7 +73,7 @@
 
 - `package.json`（devDependencies と scripts を新設 — §1）, `package-lock.json`（生成してコミット）, `main.cjs`, `preload.cjs`, `setup.html`, `README.md`
 - `LICENSE`（移植元 MIT ライセンスのコピー — §1）
-- `scripts/pack-app.mjs`（`danmaku-slide/scripts/pack-app.mjs` の移植。cwd=desktop/ 前提にパスを書き換え、`--all` の対象を darwin/universal + win32/x64 に変更し、zip に LICENSE を同梱して自己完結させる — §1）
+- `scripts/pack-app.mjs`（`danmaku-slide/scripts/pack-app.mjs` の移植。cwd=desktop/ 前提にパスを書き換え、`--all` を darwin/universal と win32/x64 の **2 回の `packager()` 呼び出し**に分けて直積展開を避け — §1、zip に LICENSE を同梱して自己完結させる）
 - `assets/`（アイコン資産。元実装の `assets/icon/` からコピー）
 
 ### `.github/`
@@ -98,7 +98,7 @@
 
 ### 完了条件
 
-1. タグ `aizuchi-shell/v1.0.0` を push すると、GitHub Release に macOS（Universal）と Windows（x64）の zip が添付される。片方でも欠けるとワークフローが添付前に失敗する
+1. タグ `aizuchi-shell/v1.0.0` を push すると、GitHub Release に macOS（Universal）と Windows（x64）の zip が添付される。片方でも欠けるとワークフローが添付前に失敗する。`win32-universal` 等の直積の組み合わせは生成されない
 2. `/download/mac` と `/download/win` が実在する資産名へ `302` する（`release.ts` の名前が pack 出力と一致している）
 3. macOS 実機（Apple Silicon と Intel のどちらでも同じ zip）で、ダウンロードしたシェルが `xattr -cr` 後に起動し、stage ページでコピーした overlay URL を貼ると、全画面スライドショーの上に弾幕が流れ、クリックがスライドに通る
 4. 通常の `pnpm install`（リポジトリルート）で Electron がダウンロードされない
@@ -112,7 +112,7 @@ cd apps/aizuchi/desktop && npm install
 AIZUCHI_ORIGIN=http://localhost:5194 npm start
 # パッケージング（macOS 上で mac/win 両方。cwd は desktop/。--all を忘れると現在の OS/CPU のみ）
 npm run pack -- --all
-ls dist/*.zip   # darwin-universal と win32-x64 の両方があること
+ls dist/*.zip   # darwin-universal と win32-x64 の 2 つだけがあること（win32-universal 等の直積が無いこと）
 # モノレポ側
 pnpm --filter @gdgjp/aizuchi test
 node --test .github/scripts/*.test.mjs
