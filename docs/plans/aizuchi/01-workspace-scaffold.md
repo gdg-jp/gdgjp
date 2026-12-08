@@ -11,14 +11,14 @@
 1. `apps/roulette/` を手本に `apps/aizuchi/` ワークスペースを新設し、GDG Accounts の relying party としてサインイン・サインアウト・ローカル `dev login` が動く状態にする
 2. チャプター所属必須の `requireUserWithChapter` を実装し、空の運営トップ（`/`）と `/no-chapter` を置く
 3. `apps/accounts/` に RP クライアント `aizuchi` を登録する
-4. モノレポの CI / Deploy / Design Harness 登録ポイントとルート `CLAUDE.md` を更新し、アーキテクチャテストを初日から配置する
+4. モノレポの CI / Deploy / 隔離 E2E / Design Harness 登録ポイントと `docs/applications.md` を更新し、アーキテクチャテストを初日から配置する
 
 本ステージの作業は `apps/meet` の Stage 01（[`../meet/01-workspace-scaffold.md`](../meet/01-workspace-scaffold.md)）とほぼ同一の手順である。**meet の計画を読み、諸元だけ本書の値に差し替えて進めてよい。** 差分は本書 Design に明記する。
 
 ### 依存と対象範囲
 
 - **先行ステージ**: なし（起点ステージ）
-- **対象**: `apps/aizuchi/`（新規）、`apps/accounts/`（`aizuchi` OAuth クライアント登録のみ）、モノレポ登録ファイル（`.github/`, `scripts/`, `CLAUDE.md`, `pnpm-lock.yaml`）
+- **対象**: `apps/aizuchi/`（新規）、`apps/accounts/`（`aizuchi` OAuth クライアント登録のみ）、モノレポ登録ファイル（`.github/`, `scripts/`, `docs/applications.md`, `pnpm-lock.yaml`）
 - **本ステージで作らないもの（次ステージ以降の担当）**:
   - `events` / `tracks` テーブルと運営 UI（Stage 02）
   - `AizuchiTrack` Durable Object・`/ws`・投稿ページ（Stage 03）
@@ -76,7 +76,7 @@
 
 ### 4. アーキテクチャテストとドキュメント
 
-meet Stage 01 Design §4 と同一: `apps/pr/tests/architecture/` の 4 本 + `files.ts` を allowlist 空でコピーし、`README.md`（アプリの目的・構成・ローカル開発手順）、`ARCHITECTURE.md`、ルート `CLAUDE.md` の `apps/` 一覧への 1 項目追加を行う。README にはこの段階から「弾幕・トラック・DO は後続ステージで追加」と書いておく。
+meet Stage 01 Design §4 と同一: `apps/pr/tests/architecture/` の 4 本 + `files.ts` を allowlist 空でコピーし、`README.md`（アプリの目的・構成・ローカル開発手順）、`ARCHITECTURE.md`、`docs/applications.md` の `apps/` 一覧への 1 項目追加を行う。**アプリ一覧の更新先は `docs/applications.md` であり、ルート `CLAUDE.md` ではない**（ルート `CLAUDE.md` は `AGENTS.md` へのシンボリックリンクで、`apps/` 一覧を持たない）。README にはこの段階から「弾幕・トラック・DO は後続ステージで追加」と書いておく。
 
 ### 5. `apps/accounts` への RP クライアント `aizuchi` 登録
 
@@ -95,6 +95,8 @@ meet Stage 01 Design §5 と同一配線で、`MEET_*` に相当する 5 ファ�
 ### 6. モノレポ CI / Deploy 配線
 
 meet Stage 01 Design §6 と同一の 7 箇所に `aizuchi` を追加する: `.github/scripts/changed-workspaces.mjs`（`CI_WORKSPACES` / `DEPLOY_TARGETS` / `GDG_LIB_DEPENDENTS` / design-system 連動配列）、`changed-workspaces.test.mjs`（配列長と期待値）、`.github/workflows/ci.yml`（Typecheck / Test / Build の parallel ステップと E2E の dev vars。ポートは `6194`）、`.github/workflows/deploy.yml`、`.github/scripts/workflows.test.mjs`、`scripts/run-ci.mjs`。
+
+これに加えて **`scripts/run-isolated-e2e.mjs` の `ports` 表に `aizuchi: [6194]` を追加する**。隔離 E2E ランナーはこの表からテスト用 `.dev.vars` と Accounts のコールバック URL を生成し、未登録のワークスペースをスキップするため、CI ファイル側だけに登録しても `pnpm test:e2e` にローカル認証設定が供給されない（`meet: [6193]` と同じ 1 行の形式）。
 
 ### 制約
 
@@ -131,7 +133,8 @@ meet Stage 01 Design §6 と同一の 7 箇所に `aizuchi` を追加する: `.g
 
 - `.github/scripts/changed-workspaces.mjs`, `.github/scripts/changed-workspaces.test.mjs`, `.github/scripts/workflows.test.mjs`
 - `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`
-- `scripts/run-ci.mjs`, `CLAUDE.md`, `pnpm-lock.yaml`（`pnpm install` により更新）
+- `scripts/run-ci.mjs`, `scripts/run-isolated-e2e.mjs`（`ports` に `aizuchi: [6194]`）
+- `docs/applications.md`, `pnpm-lock.yaml`（`pnpm install` により更新）
 
 ---
 
@@ -144,6 +147,7 @@ meet Stage 01 Design §6 と同一の 7 箇所に `aizuchi` を追加する: `.g
 3. ローカルで `/dev/login` によりサインインすると `/` に「Aizuchi」と空状態が表示される
 4. チャプター未所属ユーザーが `/` にアクセスすると `/no-chapter` へリダイレクトされる
 5. `apps/accounts` の `seedClients` 対象に `aizuchi`（`https://aizuchi.gdgs.jp/api/auth/callback/gdgjp`）が含まれる
+6. リポジトリルートの `pnpm test:e2e --workspace @gdgjp/aizuchi`（隔離 E2E ランナー）が aizuchi をスキップせず、`e2e/auth.spec.ts` のログインまで通る
 
 ### コマンド
 
@@ -155,6 +159,7 @@ pnpm --filter @gdgjp/aizuchi typecheck
 pnpm --filter @gdgjp/aizuchi test
 pnpm --filter @gdgjp/aizuchi build
 pnpm --filter @gdgjp/aizuchi test:e2e
+pnpm test:e2e --workspace @gdgjp/aizuchi
 pnpm --filter @gdgjp/accounts cf-typegen
 node scripts/check-ui-conventions.mjs --app apps/aizuchi
 node --test .github/scripts/*.test.mjs

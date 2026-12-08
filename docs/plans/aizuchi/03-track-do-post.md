@@ -67,7 +67,7 @@ DO 名 = `trackId`（`env.AIZUCHI_TRACK.getByName(trackId)`）。DO 内 SQLite:
 ```sql
 CREATE TABLE comments ( id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL );
 CREATE TABLE posters  ( poster_id TEXT PRIMARY KEY, last_post_at INTEGER NOT NULL DEFAULT 0, last_react_at INTEGER NOT NULL DEFAULT 0 );
-CREATE TABLE track_state ( id INTEGER PRIMARY KEY CHECK (id = 1), stopped INTEGER NOT NULL DEFAULT 0 );
+CREATE TABLE track_state ( id INTEGER PRIMARY KEY CHECK (id = 1), stopped INTEGER NOT NULL DEFAULT 0, token_generation INTEGER NOT NULL DEFAULT 1 );
 ```
 
 RPC メソッド:
@@ -77,7 +77,8 @@ RPC メソッド:
 - `dump(): Comment[]` — 全コメントを古い順で、一度に全件返す（上限は設けない。60 文字 × 高々数千件の規模）。運営 UI の CSV エクスポート用（`00-overview.md` §9.2）
 - `setStopped(stopped: boolean): void` — `track_state` 更新 + `{type:"stopped"}` ブロードキャスト。停止中はコメントもリアクションも拒否する
 - `getStopped(): boolean` — 運営 UI の表示用
-- `purge(): void` — トラック削除時に全データ削除 + 全 WS クローズ（Stage 02 の削除 action から呼ぶ配線を本ステージで足す）
+- `purge(): void` — 全データ削除 + 全 WS クローズ。**冪等**にする（未初期化・purge 済みの DO に呼んでも安全）。トラック削除とイベント削除の両方の action から呼ぶ（配線は §3）
+- `rotateTokenGeneration(generation: number): void` — `view_token` 再発行時のトークン世代更新（§3）。`track_state.token_generation` を更新し、それより古い世代で受理済みの WS をすべて閉じる
 
 WebSocket:
 
@@ -88,9 +89,20 @@ WebSocket:
 ### 3. Worker 配線（`workers/app.ts`, `wrangler.toml`）
 
 - `wrangler.toml`: `[durable_objects] bindings = [{ name = "AIZUCHI_TRACK", class_name = "AizuchiTrack" }]`、`[[migrations]] tag = "v1", new_sqlite_classes = ["AizuchiTrack"]`、`[assets] run_worker_first = ["/ws"]`（ost と同じ理由コメント付き）
-- `workers/app.ts`: `GET /ws?track=<trackId>&token=<view_token>` の upgrade を検出 → D1 で `trackId` の存在と `view_token` 一致を確認（不一致は `404`）→ `AIZUCHI_TRACK.getByName(trackId).fetch()` へ委譲
+- `workers/app.ts`: `GET /ws?track=<trackId>&token=<view_token>` の upgrade を検出 → D1 で `trackId` の存在と `view_token` 一致を確認（不一致は `404`）し、同じ行の `view_token_generation` を読む → `AIZUCHI_TRACK.getByName(trackId).fetch()` へ内部ヘッダ `X-Token-Generation` を付けて委譲
 
-`view_token` の照合は WS 入口（Worker 側、D1 参照）で行い、DO は照合済みの接続だけを受ける。トークン再発行（Stage 02）時は registry の action から `purge` ではなく**全 WS クローズだけ**を行う RPC `closeAllSockets()` を呼び、古いトークンで張られた接続を落とす。
+**トークン世代（`view_token` 再発行と WS 接続の競合対策）**: Worker での D1 照合と DO での接続受理は別処理なので、「旧トークンの照合後、DO が upgrade を受け取る前に再発行が完了する」競合では、照合済みの旧接続が切断対象から漏れ得る。これを防ぐため、トークンに世代番号を付け、世代の判定を single-threaded な DO 内に直列化する:
+
+- **D1**: `migrations/0003_token_generation.sql` で `tracks` に `view_token_generation INTEGER NOT NULL DEFAULT 1` を追加する。再発行 action は `view_token` の差し替えと `view_token_generation = view_token_generation + 1` を**同一 UPDATE** で行い、そのあと DO の `rotateTokenGeneration(新世代)` を呼ぶ
+- **DO の接続受理**（`fetch()`）: Worker が渡した世代 `g` を `track_state.token_generation`（現在世代）と比較する。`g <` 現在世代なら受理せず即クローズ（照合済みの旧世代接続が世代更新後に到着するケース）。`g ==` 現在世代なら受理し、`serializeAttachment` で世代をソケットに刻む（ハイバネーション後も判定できるように）。`g >` 現在世代なら「D1 更新後・`rotateTokenGeneration` 失敗」の自己修復として現在世代を `g` に進め、古い世代のソケットを閉じてから受理する
+- **`rotateTokenGeneration(generation)`**: 現在世代を更新し、attachment の世代がそれより古いソケットをすべて閉じる。世代更新・旧接続の切断・接続受理はすべて同一 DO 内のイベントとして直列化されるため、どの順で到着しても旧世代の接続は生き残らない
+- 再発行 action が D1 更新後・DO 呼び出し前に失敗した場合は、旧接続がまだ生きている可能性を UI 文言どおりに扱えないので、action はエラーを返し再実行を促す（再実行は冪等: 世代がさらに進むだけ）
+
+**削除時の DO purge 配線**（Stage 02 の削除 action に本ステージで足す）:
+
+- **トラック削除**: `purge()` → 成功後に D1 の `tracks` 行を DELETE。この順なら purge が失敗しても行が残り、削除をそのまま再実行できる
+- **イベント削除**: D1 の CASCADE は各トラック DO の `purge()` を呼ばないため、CASCADE に任せない。action は (1) `SELECT id FROM tracks WHERE event_id = ?` で**子トラック ID を先に確保**し、(2) 各子に対して「`purge()` → `tracks` 行 DELETE」をトラック削除と同じ順で繰り返し、(3) 全子が消えてから `events` 行を DELETE する。途中で purge が失敗したら action はエラーを返す。残った子は D1 に行が残っているので、削除の再実行で続きから消せる（`purge` は冪等なので二重呼び出しも安全）
+- purge と行 DELETE のあいだに投稿や WS 再接続が滑り込むと DO が一瞬蘇り得るが、直後の行 DELETE で以後の投稿 action と `/ws` 照合が `404` になるため増え続けない。このミリ秒級の窓の残渣は許容する（§4 の「幽霊 DO」対策と同じ整理。再試行可能性 — 行が残っている限り削除をやり直せる — のほうを優先する）
 
 ### 4. 投稿ページ（`/t/:trackId`）
 
@@ -99,6 +111,7 @@ WebSocket:
 - UX は元実装 `poster.mjs` を踏襲: 残り文字数カウンタ（`n / 60`）、エラー文言（「60文字を超えています。あと n 文字削ってください」「連投はできません。少し待ってください」「いまは受付を停止しています」）、送信成功で入力クリア
 - 入力欄の下に `REACTION_EMOJI` から生成したボタン行を置く。タップで即送信する。コメントと同じ action に intent（`comment` / `react`）で分岐し、`posterId` Cookie の発行は action の冒頭で両経路共通に行う。`ReactResult` も `PostResult` と同様にそのまま返し、`cooldown` / `stopped` の文言はコメントと使い回す（`invalid-emoji` は通常の UI からは起きないので汎用エラーでよい）
 - 送信後 `REACTION_COOLDOWN_MS` のあいだボタンを無効化し、サーバー側の拒否と二重に守る。受付停止中は入力欄と一緒にボタン行も無効化する
+- **受付再開時の自動復帰**: 観客端末は WS を購読しないため、`{type:"stopped"}` の解除は届かない。停止表示中（loader の `stopped` が真、または直前の `PostResult` / `ReactResult` が `stopped`）のあいだだけ、`useRevalidator` + `setInterval` で **15 秒ごとに loader を再検証**し、`stopped` が偽に戻ったらフォームとボタン行を自動で再有効化する。受付中はポーリングしない（数百台の観客端末が常時ポーリングする状態を作らない）。手動リロードを復帰の前提にしない
 - スマホ前提のシンプルな 1 カラム。デザインシステムのトークンに従うが、`AppShell` / アカウントメニューは載せない（観客にサインイン導線を見せない）
 
 ### 5. 運営 UI への受付停止トグルとコメント CSV（Stage 02 画面への追記）
@@ -123,12 +136,13 @@ WebSocket:
 ### `apps/aizuchi/`
 
 - `workers/aizuchi-track.ts`, `workers/aizuchi-track-schema.ts`（新規）
-- `workers/app.ts`（`/ws` upgrade 振り分けを追加）
+- `workers/app.ts`（`/ws` upgrade 振り分けと `X-Token-Generation` の受け渡しを追加）
 - `wrangler.toml`（durable_objects, migrations, run_worker_first）
+- `migrations/0003_token_generation.sql`（新規。`tracks.view_token_generation`）、`schema.sql`（`migrate:local` で再生成）
 - `types/env.d.ts`（`AIZUCHI_TRACK` binding）→ `cf-typegen` 再実行
 - `app/features/track/{protocol.ts,protocol.test.ts,post.server.ts,post.server.test.ts,poster-cookie.server.ts,comments-csv.ts,comments-csv.test.ts}`（新規）
 - `app/routes/t/post.tsx`（新規）+ 投稿フォーム・リアクションボタンのコンポーネント（`app/features/track/` 配下に併置）
-- `app/routes/events/detail.tsx`（受付停止トグル・CSV リンク追記）、`app/routes/events/comments-csv.ts`（新規）、`app/features/registry/registry.server.ts`（削除時 `purge` / トークン再発行時 `closeAllSockets` の配線）
+- `app/routes/events/detail.tsx`（受付停止トグル・CSV リンク追記）、`app/routes/events/comments-csv.ts`（新規）、`app/features/registry/registry.server.ts`（トラック削除・イベント削除の `purge` / トークン再発行の世代更新 + `rotateTokenGeneration` の配線）
 - `app/routes.ts`（`/t/:trackId`、CSV ルート追加）、`tests/architecture/__snapshots__/route-urls.test.ts.snap`（更新）
 - `README.md` / `ARCHITECTURE.md`（DO の責務と WS プロトコルの追記）
 
@@ -143,8 +157,11 @@ WebSocket:
 3. 受付停止トグルで、接続中のクライアントに `{type:"stopped"}` が届く
 4. 不正な `token` での `/ws` が `404` になる
 5. トラック削除後、その DO への投稿が `404` になり、接続中の WS が閉じる
-6. 投稿ページの絵文字タップで WS 購読クライアントに `{type:"reaction"}` が届き、0.5 秒以内の連打は拒否される
-7. 運営画面の「コメント CSV」で全コメントが古い順にダウンロードでき、未ログインではダウンロードできない
+6. **イベント削除で、全子トラックの行・コメント・投稿者データが消え、各トラックに接続中の WS が閉じる**（複数トラックを持つイベントで確認）
+7. **`view_token` 再発行後、旧トークンで張られた WS（再発行と前後して到着した照合済み接続を含む）が残らない**
+8. 投稿ページの絵文字タップで WS 購読クライアントに `{type:"reaction"}` が届き、0.5 秒以内の連打は拒否される
+9. 運営画面の「コメント CSV」で全コメントが古い順にダウンロードでき、未ログインではダウンロードできない
+10. **受付停止中に開いていた投稿ページが、再開後は手動リロードなしで（15 秒周期の再検証により）投稿可能に戻る**
 
 ### コマンド
 
@@ -167,8 +184,10 @@ pnpm ci:quick
   - `hello` の `recent` が直近 20 件・古い順であること（DO の挙動なので、型定数しか持たない `protocol.test.ts` ではなくここで検証する）
   - `react` は `REACTION_EMOJI` 外の値を `invalid-emoji` で拒否し、**コメントとリアクションのレート制限が互いに独立である**こと（直前に投稿した人がすぐリアクションできる、の逆も）
   - `dump` が全コメントを古い順で返し、リアクションを含まないこと
+  - **トークン世代の直列化**: (a) 旧世代で照合済みの接続が `rotateTokenGeneration` **後**に DO へ到着すると受理されない、(b) rotate **前**に受理済みの旧世代接続が rotate で閉じる、(c) 現行世代の接続は rotate 後も残る、(d) 現在世代より大きい世代の接続は自己修復として世代を進めて受理される
+  - **イベント削除**: 複数トラックを持つイベントの削除で全子 DO の `purge` が呼ばれ、D1 の行が残らない。子の purge が途中で失敗した場合に残りの行が消えず、削除の再実行で完了する（`purge` の冪等性を含む）
 - **`comments-csv.test.ts`**: カンマ・改行・`"` 入りの `text` が RFC 4180 で正しくクォートされ、`=` 始まりのセルに `'` が付くこと
-- **e2e**: 投稿 → WS 受信の疎通（Playwright から生 WebSocket を張る）。未ログインで CSV ルートに到達できないこと
+- **e2e**: 投稿 → WS 受信の疎通（Playwright から生 WebSocket を張る）。未ログインで CSV ルートに到達できないこと。受付停止 → 再開後、開いたままの投稿ページが再検証で復帰して投稿できること（インターバルはテスト用に短縮可能にしておく）
 
 ### 手動 E2E
 
@@ -177,5 +196,8 @@ pnpm ci:quick
 3. 別ブラウザで `http://localhost:5194/t/<id>` → 「テスト」と投稿 → wscat に `comment` が届く
 4. 連投して「連投はできません」、61 文字で「60文字を超えています」が出る
 5. 運営画面で停止 → wscat に `stopped: true`、投稿ページに「受付を停止しています」
-6. 絵文字をタップ → wscat に `reaction` が届く。連打すると 0.5 秒空くまでボタンが無効になる
-7. 運営画面の「コメント CSV」→ 投稿したコメントが古い順で入った CSV がダウンロードされる
+6. **投稿ページのタブを開いたまま**運営画面で再開 → リロードせずに 15 秒以内でフォームが再有効化され、同じタブから投稿が通る
+7. 運営画面で `view_token` を再発行 → 旧トークンの wscat が切断され、再接続も `404` になる。新トークンの wscat は繋がる
+8. トラックを 2 本持つイベントを削除 → 両方の wscat が切断され、`/t/<id>` への投稿が両方 `404` になる
+9. 絵文字をタップ → wscat に `reaction` が届く。連打すると 0.5 秒空くまでボタンが無効になる
+10. 運営画面の「コメント CSV」→ 投稿したコメントが古い順で入った CSV がダウンロードされる

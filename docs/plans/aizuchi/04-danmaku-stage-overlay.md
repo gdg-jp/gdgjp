@@ -25,7 +25,7 @@ Chrome 拡張（旧・貼り方の一つ）は廃止済みで移植しない（`
 ### 読むべきもの
 
 - [`00-overview.md`](00-overview.md) §2・§4
-- **元実装 `danmaku-slide/public/lib/danmaku.mjs` と `renderer.mjs`** — 弾幕エンジン本体（レーン割り当て・衝突回避・`maxActive = 30`・DOM 描画）。**ロジックはこれが正本。挙動を変えずに TS へ移植する**
+- **元実装 `danmaku-slide/public/lib/danmaku.mjs` と `renderer.mjs`** — 弾幕エンジン本体（レーン割り当て・衝突回避・`maxActive = 30`・単一 Canvas への描画）。**ロジックはこれが正本。挙動を変えずに TS へ移植する**
 - 元実装 `danmaku-slide/test/` の danmaku 系テスト — 移植対象のテストケース
 - 元実装 `danmaku-slide/public/lib/{overlay.mjs,overlay-bar.mjs,stage.mjs,capture.mjs,screens.mjs}` — overlay の起動・操作バー、stage のフィード表示（上限 80 件）と方式 B の画面合成
 - `apps/aizuchi/app/features/track/protocol.ts`（Stage 03）— WS メッセージ型
@@ -42,10 +42,11 @@ Chrome 拡張（旧・貼り方の一つ）は廃止済みで移植しない（`
 
 ### 1. 弾幕エンジンの移植（`app/features/danmaku/`）
 
-- `engine.ts` + `engine.test.ts` — `danmaku.mjs` の純粋ロジック（レーン管理・タイミング）。DOM 非依存の部分を分離して vitest でテスト
-- `renderer.ts` — `renderer.mjs` の DOM 描画。React には載せず、element を直接操作する素の TS のまま移植する（毎フレームの transform 更新に React を挟む意味がないため）。React 側はマウント用の薄い wrapper コンポーネント 1 つ
+- `engine.ts` + `engine.test.ts` — `danmaku.mjs` の純粋ロジック（レーン管理・タイミング）。DOM / Canvas 非依存の部分を分離して vitest でテスト
+- `renderer.ts` — `renderer.mjs` の移植。**描画は単一の `<canvas>` に対する `strokeText` / `fillText` であり、コメントごとの DOM 要素は作らない**（元実装どおり。本文を DOM に入れないことがそのまま XSS 対策になる）。方式 B の画面キャプチャ合成も同じ Canvas への `drawImage`（`draw()` の `backdrop` 引数）で行う。React には載せず素の TS のまま移植し、React 側は `<canvas>` マウント用の薄い wrapper コンポーネント 1 つ
 - 定数 `MAX_ACTIVE = 30` はエンジン側に置き、元実装と同値にする
-- `{type:"reaction"}`（Stage 03 で追加）は、絵文字 1 文字をコメントより大きいフォントサイズ（固定 1 種）で流す。拡大は renderer の CSS クラスで行い、エンジンには renderer が測った描画幅をそのまま渡す（幅 → レーン・流速の計算式は変えない）。エンジン API にフォントの概念を足さないと実現できないと分かったら、初版はコメントと同サイズで流し、拡大は別 PR に切る
+- `{type:"reaction"}`（Stage 03 で追加）は、絵文字 1 文字をコメントより大きいフォントサイズ（固定 1 種）で流す。Canvas 描画なので CSS では拡大できない。**renderer に「コメント用 / リアクション用」の 2 種の `ctx.font` を持たせ、計測（`measure`）と描画（`draw`）で同じ種別のフォントを選ぶ**。元実装の `widthCache` はフォント 1 種前提（`#applyContext` でクリア）なので、**キャッシュのキーをフォント種別 + 文面に拡張する**（またはフォント種別ごとに Map を分ける）— 計測と描画のフォントがズレると幅が狂い、レーン割り当て（衝突回避）が壊れるため。エンジンには renderer が測った描画幅をそのまま渡し、幅 → レーン・流速の計算式は変えない。エンジン API にフォントの概念は足さない
+- **ライセンス表示の保持**: 移植元 `danmaku-slide` は MIT ライセンス（ルート `LICENSE`、`Copyright (c) 2026 tenhou`）であり、著作権表示と許諾文を移植コードのすべての複製に残す義務がある。元の `LICENSE` 全文を **`apps/aizuchi/LICENSE.danmaku-slide`** としてコピーし（冒頭に「`app/features/danmaku/` ほか danmaku-slide 由来のコードに適用される」旨の出自 1 行を付す）、`README.md` の「元実装」節から参照する。配布バイナリへの同梱は Stage 05 の担当
 - レーンと `MAX_ACTIVE = 30` の枠はコメントと共有するが、**枠はコメント優先**とする: 枠が埋まっているあいだに届いたリアクションは待たせず捨てる（コメントは元実装どおり枠が空いてから流れる）。リアクションは 1 人 0.5 秒間隔で送れてコメントの 4 倍の流量になり得るため、待ち行列に積むとスライド本文が絵文字で埋もれる。この間引きはメッセージをエンジンへ渡す手前（`DanmakuSurface` 側）で行い、エンジン本体は変えない
 
 ### 2. overlay ページ（`/overlay/:trackId/:token`）
@@ -76,7 +77,7 @@ Chrome 拡張（旧・貼り方の一つ）は廃止済みで移植しない（`
 
 - **弾幕エンジンの挙動を変えない**: 流速・レーン数・30 本上限は元実装と同値。理由: ハッカソンで実地検証済みの調整値であり、「スライド本文が弾幕で埋もれない」制約を担っている。変えたくなったら移植完了後に別 PR で
 - **overlay ページに認証・アカウント UI・計測を足さない**: 透過ウィンドウとして最前面に常駐するページであり、描画以外の一切を載せない
-- **`check-design-harness.mjs` / `check-ui-conventions.mjs` の扱い**: overlay は素の DOM 描画のため対象外にする必要があれば、除外ではなく「対象リストに加えない」方向で収める（既存スクリプトの除外機構を確認し、無理に通すための空仕様を作らない）
+- **`check-design-harness.mjs` / `check-ui-conventions.mjs` の扱い**: overlay は素の Canvas 描画のため対象外にする必要があれば、除外ではなく「対象リストに加えない」方向で収める（既存スクリプトの除外機構を確認し、無理に通すための空仕様を作らない）
 - **Stage 05 の担当を先取りしない**: `/download/:os` ルートとシェル本体は作らない
 
 ---
@@ -91,7 +92,8 @@ Chrome 拡張（旧・貼り方の一つ）は廃止済みで移植しない（`
 - 方式 B: `app/features/stage/capture.ts`（`capture.mjs` 移植、新規）
 - `app/routes.ts`（`/overlay/:trackId/:token`, `/stage/:trackId/:token` 追加）、`tests/architecture/__snapshots__/route-urls.test.ts.snap`（更新）
 - `app/routes/events/detail.tsx`（トラック行に stage / overlay URL 導線が無ければ追記）
-- `README.md` / `ARCHITECTURE.md`（表示側の構成と OBS ブラウザソース手順の追記）
+- `LICENSE.danmaku-slide`（新規。移植元 MIT ライセンス全文のコピー — Design §1）
+- `README.md` / `ARCHITECTURE.md`（表示側の構成と OBS ブラウザソース手順、ライセンス参照の追記）
 
 ---
 
@@ -123,7 +125,8 @@ pnpm ci:quick
 - **`engine.test.ts`（元実装のテストを移植）**: レーン割り当て・30 本上限・テキスト幅による流速。**移植で挙動が変わっていないことの証明**がこのテストの役割。幅の大きい弾幕（リアクション相当）が混ざってもレーン割り当てが崩れないケースを 1 つ足す
 - **`DanmakuSurface` のテスト**: 枠が埋まっているあいだのリアクションが捨てられ、コメントは枠が空いてから流れること（コメント優先の間引き）
 - **`use-live-track.test.ts`**: 切断 → バックオフ再接続、再接続後の `hello.recent` を無視する（無視しないと、Wi-Fi 瞬断のたびに直近 20 件が二重に流れる）
-- **e2e**: 投稿 → overlay DOM に弾幕 element が現れる（Playwright）。不正 token の overlay / stage が `404`
+- **renderer の幅計測**: コメント用とリアクション用で `measure` が別々のフォントで測り、幅キャッシュがフォント種別をまたいで混ざらないこと（モックの `ctx` で検証。混ざるとレーン割り当てが壊れる）
+- **e2e**: Canvas 描画のためコメントごとの DOM 要素は存在しない。overlay では wrapper（`DanmakuSurface`）が流れている本数を `data-active-count` 属性に反映するようにし、投稿 → 属性が増えることを検証する（Playwright）。stage のフィードは DOM なので新着表示をそのまま検証する。不正 token の overlay / stage が `404`
 
 ### 手動 E2E
 
