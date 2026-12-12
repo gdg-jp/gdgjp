@@ -45,6 +45,7 @@ import {
   type ContextPreset,
   type DisplaySettings,
   EMPTY_CONTEXT_PRESET,
+  type SubtitleEntry,
   type VadSettings,
 } from "~/features/subtitles/types";
 import { EphemeralTokenAuthProvider } from "~/features/translation/auth-provider";
@@ -65,6 +66,8 @@ import {
   type SubtitleTransport,
   type SubtitleTransportMessage,
   createDefaultSubtitleTransport,
+  sanitizeBidirectionalForShare,
+  trimSyncStateToByteBudget,
 } from "~/features/transport/transport";
 import {
   type RoomConnectionStatus,
@@ -210,6 +213,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const stagedTabStreamsRef = useRef(
     new Map<string, { stream: MediaStream; cleanupEnded: () => void }>(),
   );
+  const prevPublishedEntriesRef = useRef<SubtitleEntry[]>(INITIAL_SUBTITLE_STATE.entries);
   const levelARef = useRef(0);
   const levelBRef = useRef(0);
 
@@ -456,7 +460,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       if (message.type === "sync-request") {
         transport.publish({
           type: "state-snapshot",
-          state: latestSyncState.current,
+          state: trimSyncStateToByteBudget(latestSyncState.current),
         });
       } else if (message.type === "display-settings") {
         saveDisplaySettings(message.settings);
@@ -477,17 +481,22 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     };
   });
 
-  const subtitleSyncSignature = useMemo(() => {
-    const len = subtitleState.entries.length;
-    const last = subtitleState.entries[len - 1];
-    return `${len}:${last?.id ?? ""}:${last?.sourceText ?? ""}:${last?.translatedText ?? ""}:${last?.isFinal ?? ""}`;
-  }, [subtitleState.entries]);
-
-  useValueChange(subtitleSyncSignature, () => {
-    publishToAllTransports({
-      type: "subtitle-sync",
-      entries: subtitleState.entries,
-    });
+  useValueChange(subtitleState.entries, () => {
+    const current = subtitleState.entries;
+    const prev = prevPublishedEntriesRef.current;
+    prevPublishedEntriesRef.current = current;
+    if (current.length === 0) {
+      if (prev.length > 0) {
+        publishToAllTransports({ type: "clear" });
+      }
+      return;
+    }
+    const prevById = new Map(prev.map((entry) => [entry.id, entry]));
+    for (const entry of current) {
+      if (prevById.get(entry.id) !== entry) {
+        publishToAllTransports({ type: "subtitle-upsert", entry });
+      }
+    }
   });
 
   useValueChange(connectionStatus, () => {
@@ -512,7 +521,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   useValueChange(configSyncSignature, () => {
     publishToAllTransports({
       type: "translation-config",
-      bidirectional,
+      bidirectional: sanitizeBidirectionalForShare(bidirectional),
       audienceDisplay,
     });
   });
@@ -1437,7 +1446,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       saveBidirectionalSettings(next);
       publishToAllTransports({
         type: "translation-config",
-        bidirectional: next,
+        bidirectional: sanitizeBidirectionalForShare(next),
         audienceDisplay,
       });
     },
@@ -1453,7 +1462,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       saveAudienceDisplaySettings(next);
       publishToAllTransports({
         type: "translation-config",
-        bidirectional,
+        bidirectional: sanitizeBidirectionalForShare(bidirectional),
         audienceDisplay: next,
       });
     },
@@ -1494,10 +1503,11 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       status: "connecting",
     });
     try {
+      const initialShareSnapshot = trimSyncStateToByteBudget(latestSyncState.current);
       const response = await fetch("/api/rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshot: latestSyncState.current }),
+        body: JSON.stringify({ snapshot: initialShareSnapshot }),
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -1523,7 +1533,14 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
           onViewerCountChange: (viewerCount) => {
             setRoomShare((current) => ({ ...current, viewerCount }));
           },
-          onSyncRequest: () => latestSyncState.current,
+          onSyncRequest: () => trimSyncStateToByteBudget(latestSyncState.current),
+          onError: (code) => {
+            const errorMessage =
+              code === "payload-too-large"
+                ? "送信データサイズが上限を超えたため同期できませんでした。"
+                : "共有ルームとの通信でエラーが発生しました。";
+            setRoomShare((current) => ({ ...current, error: errorMessage }));
+          },
         },
       );
       roomPublisherRef.current = publisher;
@@ -1537,7 +1554,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         projectorUrl,
         error: null,
       });
-      publisher.start(latestSyncState.current);
+      publisher.start(initialShareSnapshot);
     } catch (error) {
       setRoomShare({
         ...INITIAL_ROOM_SHARE_STATE,

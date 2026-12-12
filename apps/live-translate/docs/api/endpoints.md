@@ -74,8 +74,8 @@
 
 `workers/app.ts` が直接 `SUBTITLE_ROOM.getByName(roomId)` へ中継する WebSocket エンドポイントです。
 
-- `?role=publisher`: 接続後に `{ "type": "auth", "publisherToken": "..." }` を送信し、SHA-256 ハッシュが一致した場合のみ `{ "type": "auth-ok", "viewerCount": N }` を返却。以降の `SubtitleTransportMessage`（`state-snapshot` / `subtitle-sync` / `display-settings` / `target-language` / `session-state` / `translation-config` / `active-direction` / `clear`）を全閲覧者へ配信します。認証失敗時はコード `4001` で切断します。
-- `?role=viewer`（既定）: 認証不要の読み取り専用接続。接続直後に `state-snapshot`（未開設／終了済みルームは `room-closed`）を受信します。クライアントからの送信メッセージはすべて無視されます。最終アクティビティから 2 時間経過すると `alarm()` により自動終了・ストレージ完全消去されます。
+- `?role=publisher`: 接続後に `{ "type": "auth", "publisherToken": "..." }` を送信し、SHA-256 ハッシュが一致した場合のみ `{ "type": "auth-ok", "viewerCount": N }` を返却。以降の `SubtitleTransportMessage`（`state-snapshot` / `subtitle-upsert` / `subtitle-sync` / `display-settings` / `target-language` / `session-state` / `translation-config` / `active-direction` / `clear`）を全閲覧者へ配信します（`inputRouting` / `deviceId` 等の配信者固有入力デバイス情報はサニタイズ除外）。認証失敗時はコード `4001` で切断し、64 KB を超えるフレームには `{ "type": "error", "code": "payload-too-large", "maxBytes": 65536 }` を返します。
+- `?role=viewer`（既定）: 認証不要の読み取り専用接続。未開設または終了済みのルームに対する接続は WebSocket 確立前に `404` で拒否されます。有効なルームでは接続直後に `state-snapshot`（64 KB を超える履歴がある場合は初期状態に続けて `subtitle-upsert` を分割送信）を受信し、終了時には `room-closed` 受信後にソケットをクローズします。クライアントからの送信メッセージはすべて無視されます。最終アクティビティから 2 時間経過すると `alarm()` により自動終了・ストレージ完全消去されます。
 
 ---
 

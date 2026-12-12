@@ -153,6 +153,49 @@ describe("room creation and closure API handlers", () => {
     expect(initCalls[0]?.body.publisherTokenHash).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("strips inputToA/inputToB deviceId from initial room snapshot before DO init", async () => {
+    const { env, initCalls } = createFakeRoomEnv();
+
+    const response = await handleCreateRoom(
+      env,
+      new Request("https://translate.gdgs.jp/api/rooms", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://translate.gdgs.jp",
+        },
+        body: JSON.stringify({
+          snapshot: {
+            entries: [],
+            settings: {
+              filterMode: "both",
+              layoutMode: "stacked",
+              fontSizePx: 32,
+              autoScroll: true,
+            },
+            targetLanguageCode: "ja",
+            isRunning: true,
+            bidirectional: {
+              mode: "bidirectional",
+              languageA: "ja",
+              languageB: "en",
+              autoPauseOppositeDirection: true,
+              inputRouting: "split",
+              inputToA: { source: "mic", deviceId: "secret-mic-device" },
+              inputToB: { source: "tab", deviceId: "secret-tab-device" },
+            },
+          },
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(201);
+    const snapshotJson = JSON.stringify(initCalls[0]?.body.snapshot ?? {});
+    expect(snapshotJson).not.toContain("secret-mic-device");
+    expect(snapshotJson).not.toContain("inputToA");
+    expect(snapshotJson).not.toContain("inputRouting");
+  });
+
   it("validates roomId and closes an active room for organizers", async () => {
     const { env, closeCalls } = createFakeRoomEnv();
 

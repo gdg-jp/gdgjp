@@ -140,12 +140,6 @@ export const DEPLOY_TARGETS = [
     migrate: true,
   },
   {
-    app: "live-translate",
-    workspace: "@gdgjp/live-translate",
-    provider: "cloudflare",
-    migrate: true,
-  },
-  {
     app: "website",
     workspace: "@gdgjp/website",
     provider: "cloudflare",

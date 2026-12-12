@@ -4,8 +4,14 @@ import {
   type BroadcastChannelLike,
   BroadcastChannelTransport,
   DEFAULT_SUBTITLE_CHANNEL,
+  type SubtitleSyncState,
   type SubtitleTransportMessage,
   isSubtitleTransportMessage,
+  sanitizeBidirectionalForShare,
+  sanitizeSyncStateForShare,
+  trimSyncStateToByteBudget,
+  upsertSubtitleEntry,
+  utf8ByteLength,
 } from "./transport";
 
 function createCleanInMemoryBus() {
@@ -122,5 +128,135 @@ describe("BroadcastChannelTransport", () => {
     expect(isSubtitleTransportMessage({ type: "target-language", targetLanguageCode: 123 })).toBe(
       false,
     );
+    expect(
+      isSubtitleTransportMessage({
+        type: "subtitle-upsert",
+        entry: {
+          id: "sub-1",
+          timestamp: 100,
+          sourceText: "Hi",
+          translatedText: "やあ",
+          targetLanguageCode: "ja",
+          isFinal: false,
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("strips operator inputRouting and deviceId from shared payloads", () => {
+    const dirtyBidirectional = {
+      mode: "bidirectional" as const,
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: true,
+      inputRouting: "split" as const,
+      inputToA: { source: "mic" as const, deviceId: "hardware-mic-secret-a" },
+      inputToB: { source: "tab" as const, deviceId: "hardware-mic-secret-b" },
+    };
+
+    const sanitizedConfig = sanitizeBidirectionalForShare(dirtyBidirectional);
+    expect(sanitizedConfig).toEqual({
+      mode: "bidirectional",
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: true,
+    });
+    expect("inputRouting" in sanitizedConfig).toBe(false);
+    expect("inputToA" in sanitizedConfig).toBe(false);
+    expect("inputToB" in sanitizedConfig).toBe(false);
+
+    const dirtyState: SubtitleSyncState = {
+      entries: [],
+      settings: DEFAULT_DISPLAY_SETTINGS,
+      targetLanguageCode: "ja",
+      isRunning: true,
+      bidirectional: dirtyBidirectional,
+    };
+    const sanitizedState = sanitizeSyncStateForShare(dirtyState);
+    expect(sanitizedState.bidirectional).toEqual({
+      mode: "bidirectional",
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: true,
+    });
+    expect(JSON.stringify(sanitizedState)).not.toContain("hardware-mic-secret");
+  });
+
+  it("upserts subtitle entries by id within cap and trims oversized snapshots to byte budget", () => {
+    let entries = upsertSubtitleEntry(
+      [],
+      {
+        id: "sub-1",
+        timestamp: 100,
+        sourceText: "Hello",
+        translatedText: "こ",
+        targetLanguageCode: "ja",
+        isFinal: false,
+      },
+      2,
+    );
+    entries = upsertSubtitleEntry(
+      entries,
+      {
+        id: "sub-1",
+        timestamp: 100,
+        sourceText: "Hello",
+        translatedText: "こんにちは",
+        targetLanguageCode: "ja",
+        isFinal: true,
+      },
+      2,
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.translatedText).toBe("こんにちは");
+
+    entries = upsertSubtitleEntry(
+      entries,
+      {
+        id: "sub-2",
+        timestamp: 200,
+        sourceText: "Two",
+        translatedText: "2",
+        targetLanguageCode: "ja",
+        isFinal: true,
+      },
+      2,
+    );
+    entries = upsertSubtitleEntry(
+      entries,
+      {
+        id: "sub-3",
+        timestamp: 300,
+        sourceText: "Three",
+        translatedText: "3",
+        targetLanguageCode: "ja",
+        isFinal: true,
+      },
+      2,
+    );
+    expect(entries.map((item) => item.id)).toEqual(["sub-2", "sub-3"]);
+
+    const longEntries = Array.from({ length: 120 }, (_, index) => ({
+      id: `sub-${index + 1}`,
+      timestamp: 1000 + index,
+      sourceText: "A".repeat(400),
+      translatedText: "あ".repeat(200),
+      targetLanguageCode: "ja",
+      isFinal: true,
+    }));
+    const trimmed = trimSyncStateToByteBudget(
+      {
+        entries: longEntries,
+        settings: DEFAULT_DISPLAY_SETTINGS,
+        targetLanguageCode: "ja",
+        isRunning: true,
+      },
+      16 * 1024,
+    );
+    expect(trimmed.entries.length).toBeGreaterThan(0);
+    expect(trimmed.entries.length).toBeLessThan(120);
+    expect(
+      utf8ByteLength(JSON.stringify({ type: "state-snapshot", state: trimmed })),
+    ).toBeLessThanOrEqual(16 * 1024);
   });
 });

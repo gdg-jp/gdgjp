@@ -246,12 +246,6 @@ jobs:
               pnpm --filter @gdgjp/meet build
               pnpm --filter @gdgjp/meet run deploy
               pnpm --filter @gdgjp/meet migrate:remote
-          - name: Build, deploy, and migrate live-translate
-            if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'live-translate')
-            run: |
-              pnpm --filter @gdgjp/live-translate build
-              pnpm --filter @gdgjp/live-translate run deploy
-              pnpm --filter @gdgjp/live-translate migrate:remote
           - name: Build and deploy website
             if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'website')
             run: |

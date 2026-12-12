@@ -43,6 +43,7 @@ export interface RoomPublisherCallbacks {
   onStatusChange?: (status: RoomConnectionStatus) => void;
   onViewerCountChange?: (count: number) => void;
   onSyncRequest?: () => SubtitleSyncState | null;
+  onError?: (code: string, maxBytes?: number) => void;
 }
 
 export class WebSocketRoomPublisher {
@@ -120,7 +121,13 @@ export class WebSocketRoomPublisher {
       } catch {
         return;
       }
-      const record = parsed as { type?: unknown; count?: unknown; viewerCount?: unknown } | null;
+      const record = parsed as {
+        type?: unknown;
+        count?: unknown;
+        viewerCount?: unknown;
+        code?: unknown;
+        maxBytes?: unknown;
+      } | null;
       if (!record || typeof record.type !== "string") return;
 
       if (record.type === "auth-ok") {
@@ -142,9 +149,21 @@ export class WebSocketRoomPublisher {
         return;
       }
 
+      if (record.type === "error") {
+        this.callbacks.onError?.(
+          typeof record.code === "string" ? record.code : "unknown",
+          typeof record.maxBytes === "number" ? record.maxBytes : undefined,
+        );
+        return;
+      }
+
       if (record.type === "room-closed") {
         this.closed = true;
         this.authenticated = false;
+        socket.close(1000, "room-closed");
+        if (this.socket === socket) {
+          this.socket = null;
+        }
         this.callbacks.onStatusChange?.("closed");
       }
     };
@@ -254,6 +273,10 @@ export class WebSocketRoomViewer {
       const record = parsed as { type?: unknown } | null;
       if (record?.type === "room-closed") {
         this.closed = true;
+        socket.close(1000, "room-closed");
+        if (this.socket === socket) {
+          this.socket = null;
+        }
         this.callbacks.onStatusChange?.("closed");
         this.callbacks.onRoomClosed?.();
         return;
@@ -263,11 +286,18 @@ export class WebSocketRoomViewer {
       }
     };
 
-    const handleClose = () => {
+    const handleClose = (rawEvent: unknown) => {
       if (this.socket === socket) {
         this.socket = null;
       }
       if (this.closed) return;
+      const code = (rawEvent as { code?: unknown })?.code;
+      if (code === 1000) {
+        this.closed = true;
+        this.callbacks.onStatusChange?.("closed");
+        this.callbacks.onRoomClosed?.();
+        return;
+      }
       void this.reconnect();
     };
 

@@ -95,7 +95,6 @@ test("propagates gdg-lib changes to every dependent application", () => {
       "roulette",
       "pr",
       "meet",
-      "live-translate",
       "website",
     ],
   );
@@ -106,7 +105,7 @@ test("fans common configuration changes out to every target", () => {
 
   assert.equal(result.ci.length, 26);
   assert.equal(result.build.length, 24);
-  assert.equal(result.deploy.length, 22);
+  assert.equal(result.deploy.length, 21);
   assert.equal(result.openapi, true);
 });
 
@@ -119,9 +118,9 @@ test("treats workflow and detector changes as global for their consumers", () =>
   assert.equal(ci.ci.length, 26);
   assert.equal(ci.deploy.length, 0);
   assert.equal(deploy.ci.length, 0);
-  assert.equal(deploy.deploy.length, 22);
+  assert.equal(deploy.deploy.length, 21);
   assert.equal(detector.ci.length, 26);
-  assert.equal(detector.deploy.length, 22);
+  assert.equal(detector.deploy.length, 21);
   assert.equal(action.ci.length, 26);
   assert.equal(action.deploy.length, 0);
 });
@@ -162,7 +161,7 @@ test("manual execution selects every CI and deploy target", () => {
 
   assert.equal(result.full, true);
   assert.equal(result.ci.length, 26);
-  assert.equal(result.deploy.length, 22);
+  assert.equal(result.deploy.length, 21);
   assert.equal(result.lint, true);
   assert.equal(result.cli, true);
 });
@@ -236,7 +235,6 @@ test("GDG UI changes validate and deploy its consumers", () => {
       "roulette",
       "pr",
       "meet",
-      "live-translate",
     ],
   );
 });

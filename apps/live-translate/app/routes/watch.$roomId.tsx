@@ -29,6 +29,7 @@ import {
 import type { ConnectionStatus } from "~/features/translation/client";
 import { DEFAULT_TARGET_LANGUAGE, getLanguageLabel } from "~/features/translation/languages";
 import { SubtitleStream } from "~/features/translator/components/SubtitleStream";
+import { upsertSubtitleEntry } from "~/features/transport/transport";
 import {
   type RoomConnectionStatus,
   WebSocketRoomViewer,
@@ -170,6 +171,9 @@ export default function WatchRoomPage() {
             break;
           case "subtitle-sync":
             setEntries(message.entries);
+            break;
+          case "subtitle-upsert":
+            setEntries((current) => upsertSubtitleEntry(current, message.entry));
             break;
           case "display-settings":
             setHostSettings(message.settings);

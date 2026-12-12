@@ -2,12 +2,19 @@ import { DurableObject } from "cloudflare:workers";
 import { MAX_SUBTITLE_ENTRIES } from "../app/features/subtitles/types";
 import {
   type SubtitleSyncState,
+  type SubtitleTransportMessage,
   isSubtitleSyncState,
   isSubtitleTransportMessage,
+  sanitizeBidirectionalForShare,
+  sanitizeSyncStateForShare,
+  upsertSubtitleEntry,
+  utf8ByteLength,
 } from "../app/features/transport/transport";
 
 const ROOM_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
+const SNAPSHOT_PERSIST_INTERVAL_MS = 5_000;
+const META_PERSIST_INTERVAL_MS = 30_000;
 const VIEWER_TAG = "viewer";
 const PUBLISHER_TAG = "publisher";
 
@@ -50,6 +57,8 @@ export class SubtitleRoom extends DurableObject<Env> {
   private snapshot: SubtitleSyncState | null = null;
   private closed = true;
   private lastActivityAt = 0;
+  private lastSnapshotPersistedAt = 0;
+  private lastMetaPersistedAt = 0;
   private hydrated = false;
   private readonly authenticatedPublishers = new Set<WebSocket>();
 
@@ -70,12 +79,11 @@ export class SubtitleRoom extends DurableObject<Env> {
         return Response.json({ error: "invalid_init" }, { status: 400 });
       }
       this.publisherTokenHash = body.publisherTokenHash;
-      this.snapshot = {
-        ...body.snapshot,
-        entries: body.snapshot.entries.slice(-MAX_SUBTITLE_ENTRIES),
-      };
+      this.snapshot = sanitizeSyncStateForShare(body.snapshot);
       this.closed = false;
       this.lastActivityAt = Date.now();
+      this.lastSnapshotPersistedAt = this.lastActivityAt;
+      this.lastMetaPersistedAt = this.lastActivityAt;
       this.hydrated = true;
       await this.ctx.storage.put(ROOM_META_KEY, {
         publisherTokenHash: this.publisherTokenHash,
@@ -99,6 +107,10 @@ export class SubtitleRoom extends DurableObject<Env> {
     await this.hydrate();
     await this.expireIfStale();
 
+    if (this.closed || !this.snapshot) {
+      return new Response("Room not found or closed", { status: 404 });
+    }
+
     const role = url.searchParams.get("role") === PUBLISHER_TAG ? PUBLISHER_TAG : VIEWER_TAG;
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -106,11 +118,7 @@ export class SubtitleRoom extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [role]);
 
     if (role === VIEWER_TAG) {
-      if (this.closed || !this.snapshot) {
-        this.safeSend(server, JSON.stringify({ type: "room-closed" }));
-      } else {
-        this.safeSend(server, JSON.stringify({ type: "state-snapshot", state: this.snapshot }));
-      }
+      this.sendSnapshotToSocket(server, this.snapshot);
       this.broadcastViewerCount();
     }
 
@@ -130,7 +138,24 @@ export class SubtitleRoom extends DurableObject<Env> {
       typeof rawMessage === "string"
         ? rawMessage
         : new TextDecoder().decode(new Uint8Array(rawMessage));
-    if (new TextEncoder().encode(text).byteLength > MAX_WS_PAYLOAD_BYTES) {
+
+    if (this.ctx.getTags(ws).includes(VIEWER_TAG)) {
+      return;
+    }
+
+    if (!this.ctx.getTags(ws).includes(PUBLISHER_TAG)) {
+      return;
+    }
+
+    if (utf8ByteLength(text) > MAX_WS_PAYLOAD_BYTES) {
+      this.safeSend(
+        ws,
+        JSON.stringify({
+          type: "error",
+          code: "payload-too-large",
+          maxBytes: MAX_WS_PAYLOAD_BYTES,
+        }),
+      );
       return;
     }
 
@@ -138,14 +163,6 @@ export class SubtitleRoom extends DurableObject<Env> {
     try {
       parsed = JSON.parse(text);
     } catch {
-      return;
-    }
-
-    if (this.ctx.getTags(ws).includes(VIEWER_TAG)) {
-      return;
-    }
-
-    if (!this.ctx.getTags(ws).includes(PUBLISHER_TAG)) {
       return;
     }
 
@@ -186,19 +203,33 @@ export class SubtitleRoom extends DurableObject<Env> {
 
     if (parsed.type === "sync-request") {
       if (this.snapshot) {
-        this.safeSend(ws, JSON.stringify({ type: "state-snapshot", state: this.snapshot }));
+        this.sendSnapshotToSocket(ws, this.snapshot);
       }
       return;
     }
 
+    const outboundMessage = this.sanitizeOutboundMessage(parsed);
     this.lastActivityAt = Date.now();
-    this.applyToSnapshot(parsed);
-    await this.persistMeta();
-    if (this.snapshot) {
-      await this.ctx.storage.put(ROOM_SNAPSHOT_KEY, this.snapshot);
+    this.applyToSnapshot(outboundMessage);
+    const isInterimUpsert =
+      outboundMessage.type === "subtitle-upsert" && !outboundMessage.entry.isFinal;
+    const shouldPersistSnapshot =
+      !isInterimUpsert ||
+      this.lastActivityAt - this.lastSnapshotPersistedAt >= SNAPSHOT_PERSIST_INTERVAL_MS;
+    const shouldPersistMeta =
+      shouldPersistSnapshot ||
+      this.lastActivityAt - this.lastMetaPersistedAt >= META_PERSIST_INTERVAL_MS;
+
+    if (shouldPersistMeta) {
+      await this.persistMeta();
+      await this.ctx.storage.setAlarm(this.lastActivityAt + ROOM_IDLE_TTL_MS);
+      this.lastMetaPersistedAt = this.lastActivityAt;
     }
-    await this.ctx.storage.setAlarm(this.lastActivityAt + ROOM_IDLE_TTL_MS);
-    const serialized = JSON.stringify(parsed);
+    if (shouldPersistSnapshot && this.snapshot) {
+      await this.ctx.storage.put(ROOM_SNAPSHOT_KEY, this.snapshot);
+      this.lastSnapshotPersistedAt = this.lastActivityAt;
+    }
+    const serialized = JSON.stringify(outboundMessage);
     for (const viewer of this.ctx.getWebSockets(VIEWER_TAG)) {
       this.safeSend(viewer, serialized);
     }
@@ -233,11 +264,15 @@ export class SubtitleRoom extends DurableObject<Env> {
       this.publisherTokenHash = meta.publisherTokenHash;
       this.closed = false;
       this.lastActivityAt = meta.lastActivityAt;
-      this.snapshot = snapshot;
+      this.lastSnapshotPersistedAt = meta.lastActivityAt;
+      this.lastMetaPersistedAt = meta.lastActivityAt;
+      this.snapshot = sanitizeSyncStateForShare(snapshot);
     } else {
       this.publisherTokenHash = null;
       this.closed = true;
       this.lastActivityAt = 0;
+      this.lastSnapshotPersistedAt = 0;
+      this.lastMetaPersistedAt = 0;
       this.snapshot = null;
     }
     this.hydrated = true;
@@ -268,21 +303,64 @@ export class SubtitleRoom extends DurableObject<Env> {
     }
   }
 
-  private applyToSnapshot(
-    message: ReturnType<typeof isSubtitleTransportMessage> extends never ? never : unknown,
-  ): void {
-    if (!this.snapshot || !isSubtitleTransportMessage(message)) return;
+  private sanitizeOutboundMessage(message: SubtitleTransportMessage): SubtitleTransportMessage {
+    if (message.type === "state-snapshot") {
+      return {
+        type: "state-snapshot",
+        state: sanitizeSyncStateForShare(message.state),
+      };
+    }
+    if (message.type === "translation-config") {
+      return {
+        type: "translation-config",
+        bidirectional: sanitizeBidirectionalForShare(message.bidirectional),
+        audienceDisplay: message.audienceDisplay,
+      };
+    }
+    return message;
+  }
+
+  private sendSnapshotToSocket(ws: WebSocket, snapshot: SubtitleSyncState): void {
+    const sanitized = sanitizeSyncStateForShare(snapshot);
+    const fullPayload = JSON.stringify({ type: "state-snapshot", state: sanitized });
+    if (utf8ByteLength(fullPayload) <= MAX_WS_PAYLOAD_BYTES) {
+      this.safeSend(ws, fullPayload);
+      return;
+    }
+    this.safeSend(
+      ws,
+      JSON.stringify({
+        type: "state-snapshot",
+        state: {
+          ...sanitized,
+          entries: [],
+        },
+      }),
+    );
+    for (const entry of sanitized.entries) {
+      const serializedUpsert = JSON.stringify({ type: "subtitle-upsert", entry });
+      if (utf8ByteLength(serializedUpsert) <= MAX_WS_PAYLOAD_BYTES) {
+        this.safeSend(ws, serializedUpsert);
+      }
+    }
+  }
+
+  private applyToSnapshot(message: SubtitleTransportMessage): void {
+    if (!this.snapshot) return;
     switch (message.type) {
       case "state-snapshot":
-        this.snapshot = {
-          ...message.state,
-          entries: message.state.entries.slice(-MAX_SUBTITLE_ENTRIES),
-        };
+        this.snapshot = sanitizeSyncStateForShare(message.state);
         break;
       case "subtitle-sync":
         this.snapshot = {
           ...this.snapshot,
           entries: message.entries.slice(-MAX_SUBTITLE_ENTRIES),
+        };
+        break;
+      case "subtitle-upsert":
+        this.snapshot = {
+          ...this.snapshot,
+          entries: upsertSubtitleEntry(this.snapshot.entries, message.entry, MAX_SUBTITLE_ENTRIES),
         };
         break;
       case "display-settings":
@@ -307,7 +385,7 @@ export class SubtitleRoom extends DurableObject<Env> {
       case "translation-config":
         this.snapshot = {
           ...this.snapshot,
-          bidirectional: message.bidirectional,
+          bidirectional: sanitizeBidirectionalForShare(message.bidirectional),
           audienceDisplay: message.audienceDisplay,
         };
         break;

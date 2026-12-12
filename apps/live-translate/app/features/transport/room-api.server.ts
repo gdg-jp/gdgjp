@@ -4,7 +4,11 @@ import {
   DEFAULT_BIDIRECTIONAL_SETTINGS,
   DEFAULT_DISPLAY_SETTINGS,
 } from "~/features/subtitles/types";
-import { type SubtitleSyncState, isSubtitleSyncState } from "./transport";
+import {
+  type SubtitleSyncState,
+  isSubtitleSyncState,
+  sanitizeSyncStateForShare,
+} from "./transport";
 
 const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{8,32}$/;
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
@@ -98,16 +102,18 @@ export async function handleCreateRoom(env: Env, request: Request): Promise<Resp
     }
   }
 
-  const initialSnapshot: SubtitleSyncState = isSubtitleSyncState(parsedBody.snapshot)
-    ? parsedBody.snapshot
-    : {
-        entries: [],
-        settings: DEFAULT_DISPLAY_SETTINGS,
-        targetLanguageCode: "ja",
-        isRunning: false,
-        bidirectional: DEFAULT_BIDIRECTIONAL_SETTINGS,
-        audienceDisplay: DEFAULT_AUDIENCE_DISPLAY_SETTINGS,
-      };
+  const initialSnapshot: SubtitleSyncState = sanitizeSyncStateForShare(
+    isSubtitleSyncState(parsedBody.snapshot)
+      ? parsedBody.snapshot
+      : {
+          entries: [],
+          settings: DEFAULT_DISPLAY_SETTINGS,
+          targetLanguageCode: "ja",
+          isRunning: false,
+          bidirectional: DEFAULT_BIDIRECTIONAL_SETTINGS,
+          audienceDisplay: DEFAULT_AUDIENCE_DISPLAY_SETTINGS,
+        },
+  );
 
   const roomId = randomBase64Url(9);
   const publisherToken = randomBase64Url(32);

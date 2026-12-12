@@ -29,6 +29,7 @@ import { SubtitleStream } from "~/features/translator/components/SubtitleStream"
 import {
   type SubtitleTransport,
   createDefaultSubtitleTransport,
+  upsertSubtitleEntry,
 } from "~/features/transport/transport";
 import type { Route } from "./+types/display";
 
@@ -105,6 +106,9 @@ export default function DisplayPage() {
           break;
         case "subtitle-sync":
           setEntries(message.entries);
+          break;
+        case "subtitle-upsert":
+          setEntries((current) => upsertSubtitleEntry(current, message.entry));
           break;
         case "display-settings":
           setDisplaySettings(message.settings);

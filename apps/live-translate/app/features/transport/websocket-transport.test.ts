@@ -145,7 +145,29 @@ describe("websocket room transport", () => {
 
     fake.triggerMessage({ type: "room-closed" });
     expect(statuses.at(-1)).toBe("closed");
+    expect(fake.closedWith.at(-1)).toEqual({ code: 1000, reason: "room-closed" });
 
+    publisher.close();
+  });
+
+  it("notifies publisher onError when server reports payload-too-large", () => {
+    const fake = createFakeSocket();
+    const errors: Array<{ code: string; maxBytes?: number }> = [];
+    const publisher = new WebSocketRoomPublisher(
+      "wss://translate.gdgs.jp/ws/rooms/room-1?role=publisher",
+      "secret-token",
+      {
+        onError: (code, maxBytes) => errors.push({ code, maxBytes }),
+      },
+      () => fake.socket,
+      10,
+    );
+
+    publisher.start();
+    fake.triggerOpen();
+    fake.triggerMessage({ type: "auth-ok", viewerCount: 0 });
+    fake.triggerMessage({ type: "error", code: "payload-too-large", maxBytes: 65536 });
+    expect(errors).toEqual([{ code: "payload-too-large", maxBytes: 65536 }]);
     publisher.close();
   });
 
@@ -166,7 +188,7 @@ describe("websocket room transport", () => {
     expect(statuses).toEqual(["connecting", "error"]);
   });
 
-  it("receives transport messages and notifies room closure on viewer", () => {
+  it("receives transport messages, closes socket on room-closed, and stops reconnecting", () => {
     const fake = createFakeSocket();
     const statuses: string[] = [];
     const received: unknown[] = [];
@@ -193,6 +215,7 @@ describe("websocket room transport", () => {
     fake.triggerMessage({ type: "room-closed" });
     expect(onRoomClosed).toHaveBeenCalledTimes(1);
     expect(statuses.at(-1)).toBe("closed");
+    expect(fake.closedWith.at(-1)).toEqual({ code: 1000, reason: "room-closed" });
 
     viewer.close();
   });

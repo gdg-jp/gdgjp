@@ -842,3 +842,150 @@ test("mixes multiple mics + tab audio live and supports split per-direction inpu
   );
   expect(micCalls).toHaveLength(4);
 });
+
+test("captures UI evidence screenshots across controller, drawers, /display, and /watch views", async ({
+  page,
+}, testInfo) => {
+  const captureShot = async (targetPage: Page, name: string) => {
+    const filePath = testInfo.outputPath(`${name}.png`);
+    await targetPage.screenshot({ path: filePath, fullPage: true });
+    await testInfo.attach(name, { path: filePath, contentType: "image/png" });
+  };
+
+  await installMediaMocks(page, { micMode: "success" });
+
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: "auth_tokens/e2e-shots-token",
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }));
+        ws.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: {
+                text: "Welcome to GDG Japan. Today we will demo low-latency live subtitles.",
+              },
+              outputTranscription: {
+                text: "GDG Japan へようこそ。本日は低遅延のリアルタイム字幕をデモします。",
+              },
+              turnComplete: true,
+            },
+          }),
+        );
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByTestId("subtitle-container")
+      .getByText("GDG Japan へようこそ。本日は低遅延のリアルタイム字幕をデモします。"),
+  ).toBeVisible();
+
+  await page.getByRole("radio", { name: "2カラム" }).click();
+  await page.getByRole("button", { name: "テーマを切り替える" }).click();
+  await page.getByRole("menuitemradio", { name: "ダーク" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await captureShot(page, "controller-dark-two-pane");
+
+  await page.getByRole("button", { name: "テーマを切り替える" }).click();
+  await page.getByRole("menuitemradio", { name: "ライト" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await captureShot(page, "controller-light");
+
+  await page.getByRole("button", { name: "テーマを切り替える" }).click();
+  await page.getByRole("menuitemradio", { name: "ダーク" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByLabel("登壇タイトル").fill("Building Edge AI Apps with Gemini");
+  await page
+    .getByLabel("技術的背景・トピック説明")
+    .fill("Cloudflare Workers + Gemini Live Translate session.");
+  await captureShot(page, "context-drawer");
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+
+  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await expect(page.getByRole("heading", { name: "翻訳・省コスト・配信設定" })).toBeVisible();
+  await expect
+    .poll(async () => (await page.getByRole("dialog").boundingBox())?.x ?? 9999)
+    .toBeLessThan(820);
+  await captureShot(page, "settings-sheet");
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+
+  const [displayPage] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "プロジェクター画面" }).click(),
+  ]);
+  await displayPage.waitForLoadState("networkidle");
+  await expect(
+    displayPage
+      .getByTestId("subtitle-container")
+      .getByText("GDG Japan へようこそ。本日は低遅延のリアルタイム字幕をデモします。"),
+  ).toBeVisible();
+  await captureShot(displayPage, "display-projector");
+  await displayPage.close();
+
+  const snapshotPayload = JSON.stringify({
+    type: "state-snapshot",
+    state: {
+      entries: [
+        {
+          id: "sub-shot-1",
+          timestamp: 1000,
+          sourceText: "Thank you for joining the Q&A session.",
+          translatedText: "質疑応答セッションへのご参加ありがとうございます。",
+          sourceLanguageCode: "en",
+          targetLanguageCode: "ja",
+          isFinal: true,
+        },
+      ],
+      settings: {
+        filterMode: "both",
+        layoutMode: "stacked",
+        fontSizePx: 32,
+        autoScroll: true,
+      },
+      targetLanguageCode: "ja",
+      isRunning: true,
+      connectionStatus: "connected",
+      bidirectional: {
+        mode: "bidirectional",
+        languageA: "ja",
+        languageB: "en",
+        autoPauseOppositeDirection: true,
+      },
+      audienceDisplay: {
+        projectorView: "sync",
+        attendeeDefaultView: "lang-a",
+        speakerDefaultView: "lang-b",
+      },
+    },
+  });
+
+  await page.routeWebSocket(/\/ws\/rooms\/e2eroomshot/, (ws) => {
+    ws.send(snapshotPayload);
+  });
+
+  for (const mode of ["attendee", "speaker", "projector"] as const) {
+    await page.goto(`/watch/e2eroomshot?mode=${mode}`, { waitUntil: "networkidle" });
+    await expect(page.getByTestId("subtitle-container")).toBeVisible();
+    await captureShot(page, `watch-${mode}`);
+  }
+});

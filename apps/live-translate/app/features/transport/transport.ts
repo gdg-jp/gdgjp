@@ -1,8 +1,9 @@
-import type {
-  AudienceDisplaySettings,
-  BidirectionalSettings,
-  DisplaySettings,
-  SubtitleEntry,
+import {
+  type AudienceDisplaySettings,
+  type BidirectionalSettings,
+  type DisplaySettings,
+  MAX_SUBTITLE_ENTRIES,
+  type SubtitleEntry,
 } from "~/features/subtitles/types";
 import type { ConnectionStatus } from "~/features/translation/client";
 import type { ActiveTranslationDirection } from "~/features/translation/dual-session";
@@ -20,6 +21,7 @@ export interface SubtitleSyncState {
 
 export type SubtitleTransportMessage =
   | { type: "subtitle-sync"; entries: SubtitleEntry[] }
+  | { type: "subtitle-upsert"; entry: SubtitleEntry }
   | { type: "display-settings"; settings: DisplaySettings }
   | { type: "target-language"; targetLanguageCode: string }
   | { type: "session-state"; isRunning: boolean; connectionStatus?: ConnectionStatus }
@@ -127,6 +129,8 @@ export function isSubtitleTransportMessage(value: unknown): value is SubtitleTra
   switch (value.type) {
     case "subtitle-sync":
       return Array.isArray(value.entries) && value.entries.every(isSubtitleEntry);
+    case "subtitle-upsert":
+      return isSubtitleEntry(value.entry);
     case "display-settings":
       return isDisplaySettings(value.settings);
     case "target-language":
@@ -222,6 +226,85 @@ export class NoopSubtitleTransport implements SubtitleTransport {
   }
 
   close(): void {}
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+export function sanitizeBidirectionalForShare(
+  bidirectional: BidirectionalSettings,
+): BidirectionalSettings {
+  return {
+    mode: bidirectional.mode,
+    languageA: bidirectional.languageA,
+    languageB: bidirectional.languageB,
+    autoPauseOppositeDirection: bidirectional.autoPauseOppositeDirection,
+  };
+}
+
+export function sanitizeSyncStateForShare(state: SubtitleSyncState): SubtitleSyncState {
+  const sanitized: SubtitleSyncState = {
+    entries: state.entries.slice(-MAX_SUBTITLE_ENTRIES),
+    settings: state.settings,
+    targetLanguageCode: state.targetLanguageCode,
+    isRunning: state.isRunning,
+  };
+  if (state.connectionStatus !== undefined) {
+    sanitized.connectionStatus = state.connectionStatus;
+  }
+  if (state.bidirectional !== undefined) {
+    sanitized.bidirectional = sanitizeBidirectionalForShare(state.bidirectional);
+  }
+  if (state.audienceDisplay !== undefined) {
+    sanitized.audienceDisplay = state.audienceDisplay;
+  }
+  if (state.activeDirection !== undefined) {
+    sanitized.activeDirection = state.activeDirection;
+  }
+  return sanitized;
+}
+
+export function upsertSubtitleEntry(
+  entries: SubtitleEntry[],
+  entry: SubtitleEntry,
+  maxEntries: number = MAX_SUBTITLE_ENTRIES,
+): SubtitleEntry[] {
+  const existingIndex = entries.findIndex((item) => item.id === entry.id);
+  const next =
+    existingIndex >= 0
+      ? entries.map((item, idx) => (idx === existingIndex ? entry : item))
+      : [...entries, entry];
+  return next.length > maxEntries ? next.slice(-maxEntries) : next;
+}
+
+export function trimSyncStateToByteBudget(
+  state: SubtitleSyncState,
+  maxBytes: number = 48 * 1024,
+): SubtitleSyncState {
+  const sanitized = sanitizeSyncStateForShare(state);
+  const fits = (candidate: SubtitleSyncState) =>
+    utf8ByteLength(JSON.stringify({ type: "state-snapshot", state: candidate })) <= maxBytes;
+  if (fits(sanitized)) {
+    return sanitized;
+  }
+  let start = 1;
+  while (start <= sanitized.entries.length) {
+    const candidate: SubtitleSyncState = {
+      ...sanitized,
+      entries: sanitized.entries.slice(start),
+    };
+    if (fits(candidate)) {
+      return candidate;
+    }
+    start += 1;
+  }
+  return {
+    ...sanitized,
+    entries: [],
+  };
 }
 
 export function createDefaultSubtitleTransport(

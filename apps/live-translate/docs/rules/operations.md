@@ -10,10 +10,12 @@
 
 ## 2. 本番デプロイガードレール
 - **ユーザーからの明示的な指示がない限り、本番環境へのデプロイ（`wrangler deploy` や `pnpm deploy`）およびリモートへの `git push` を自動実行してはいけません。**
-- 本番プロビジョニング時に人間が行う初回設定：
+- `apps/live-translate/wrangler.toml` の `database_id` がプレースホルダ（`00000000-0000-0000-0000-000000000000`）の間は、本番自動デプロイによる `main` のデプロイ失敗を防ぐため、`.github/scripts/changed-workspaces.mjs`（`DEPLOY_TARGETS`）、`.github/workflows/deploy.yml`、および `scripts/staging/staging.mjs`（`RELYING_PARTY_APPS`）の本番デプロイ対象から `live-translate` を一時的に外しています（CI ビルド・ユニットテスト・E2E 検証は `CI_WORKSPACES` で常時有効）。
+- 本番プロビジョニング時に人間が行う初回設定（および後続 PR での自動デプロイ有効化）：
   1. `wrangler d1 create gdgjp-live-translate-db` を実行し、`wrangler.toml` の `database_id` プレースホルダを実IDへ置換する。
   2. `gdgjp-live-translate` へ `RP_SESSION_SECRET`, `IDP_CLIENT_SECRET`, `GEMINI_API_KEY` を `wrangler secret put` で登録する。
   3. `gdgjp-accounts` へ同一の `LIVE_TRANSLATE_CLIENT_SECRET` を登録し、`https://accounts.gdgs.jp/admin/seed-clients` を実行する。
+  4. 上記完了後、別 PR にて `DEPLOY_TARGETS` / `.github/workflows/deploy.yml` / `RELYING_PARTY_APPS` へ `live-translate` を登録して自動デプロイを有効化する。
 
 ## 3. 開発・検証コマンド
 
