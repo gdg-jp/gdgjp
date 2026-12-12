@@ -45,9 +45,16 @@ function appendBounded(entries: SubtitleEntry[], nextEntry: SubtitleEntry): Subt
   return combined.slice(combined.length - MAX_SUBTITLE_ENTRIES);
 }
 
+const CJK_SPACING_PATTERN =
+  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。！？「」『』（）・])[ \t]+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー、。！？「」『』（）・])/gu;
+
+export function removeCjkSpacing(text: string): string {
+  return text.replace(CJK_SPACING_PATTERN, "$1");
+}
+
 function mergeText(current: string, incoming: string | undefined): string {
   if (!incoming) return current;
-  return `${current}${incoming}`;
+  return removeCjkSpacing(`${current}${incoming}`);
 }
 
 const SENTENCE_END_PATTERN = /[。！？.!?]["'」』)\]]*\s*$/;

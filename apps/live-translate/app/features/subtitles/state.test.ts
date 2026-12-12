@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   INITIAL_SUBTITLE_STATE,
+  removeCjkSpacing,
   resolveBidirectionalTexts,
   resolveSubtitleView,
   subtitleReducer,
@@ -241,5 +242,18 @@ describe("subtitle state management", () => {
       targetText: "Thank you",
       usedTargetFallback: false,
     });
+  });
+});
+
+describe("removeCjkSpacing", () => {
+  it("drops spaces the transcription inserts between Japanese tokens", () => {
+    expect(removeCjkSpacing("皆 さんこんにちは。 今日 は GDG の イベント に よう こそ 。")).toBe(
+      "皆さんこんにちは。今日は GDG のイベントにようこそ。",
+    );
+  });
+
+  it("keeps spaces in Latin text and Korean", () => {
+    expect(removeCjkSpacing("Thank you for coming.")).toBe("Thank you for coming.");
+    expect(removeCjkSpacing("안녕하세요 여러분")).toBe("안녕하세요 여러분");
   });
 });
