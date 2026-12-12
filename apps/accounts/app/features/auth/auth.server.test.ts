@@ -390,6 +390,43 @@ describe("accounts auth", () => {
     expect(memberships.listActiveChaptersForUser).toHaveBeenCalledWith(env.DB, "u1");
   });
 
+  it("puts email and profile claims in ID Tokens for the scopes that grant them", async () => {
+    getAuth(testEnv());
+    const idToken = oauthProviderMock.options?.customIdTokenClaims as (ctx: {
+      user: Record<string, unknown>;
+      scopes: string[];
+    }) => Promise<Record<string, unknown>>;
+    const user = {
+      id: "u1",
+      email: "a@example.com",
+      emailVerified: true,
+      name: "A",
+      image: "https://example.com/a.png",
+      isAdmin: false,
+    };
+
+    await expect(idToken({ user, scopes: ["openid", "email", "profile"] })).resolves.toEqual({
+      email: "a@example.com",
+      email_verified: true,
+      name: "A",
+      picture: "https://example.com/a.png",
+    });
+    await expect(idToken({ user, scopes: ["openid", "email"] })).resolves.toEqual({
+      email: "a@example.com",
+      email_verified: true,
+    });
+    await expect(
+      idToken({
+        user: { ...user, emailVerified: 1, image: null },
+        scopes: ["openid", "email", "profile"],
+      }),
+    ).resolves.toEqual({ email: "a@example.com", email_verified: false, name: "A" });
+    await expect(
+      idToken({ user: { id: "u1", email: null, name: 7 }, scopes: ["openid", "email", "profile"] }),
+    ).resolves.toEqual({});
+    await expect(idToken({ user, scopes: ["openid"] })).resolves.toEqual({});
+  });
+
   it("tells UserInfo callers whether the token's client is first-party", async () => {
     const owners: Record<string, string | null> = { wiki: null, "dev-app": "owner" };
     const prepare = vi.fn(() => ({

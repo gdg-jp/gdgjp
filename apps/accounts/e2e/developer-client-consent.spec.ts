@@ -31,7 +31,7 @@ const clientSecret = randomBytes(32).toString("base64url");
 let owner: SignedInUser;
 let user: SignedInUser;
 
-type Tokens = { access_token: string; refresh_token?: string };
+type Tokens = { access_token: string; refresh_token?: string; id_token?: string };
 
 const INVALID_CODE = { error: "invalid_grant", error_description: "invalid code" };
 const GRANT_REVOKED = {
@@ -195,6 +195,15 @@ test("a developer client asks for consent and keeps its grant until the user rem
   expect(issued.status()).toBe(200);
   const first = (await issued.json()) as Tokens;
   expect(first.refresh_token).toBeTruthy();
+  const idTokenClaims = JSON.parse(
+    Buffer.from((first.id_token ?? "").split(".")[1] ?? "", "base64url").toString("utf8"),
+  ) as Record<string, unknown>;
+  expect(idTokenClaims, "the ID Token carries the email scope's claims").toMatchObject({
+    email: user.email,
+    email_verified: true,
+  });
+  expect(idTokenClaims, "profile was not requested").not.toHaveProperty("name");
+  expect(idTokenClaims, "profile was not requested").not.toHaveProperty("picture");
   expect((await userinfo(app, first.access_token)).status()).toBe(200);
 
   await page.goto(`${ACCOUNTS_URL}/auth/signout`);
