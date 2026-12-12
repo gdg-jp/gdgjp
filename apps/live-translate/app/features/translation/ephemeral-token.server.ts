@@ -37,7 +37,7 @@ export class EphemeralTokenUpstreamError extends Error {
 }
 
 const AUTH_TOKENS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
-const TOKEN_EXPIRE_MS = 30 * 60 * 1000;
+const TOKEN_EXPIRE_MS = 75 * 60 * 1000;
 const NEW_SESSION_EXPIRE_MS = 60 * 1000;
 const MAX_REQUEST_BODY_BYTES = 32 * 1024;
 
