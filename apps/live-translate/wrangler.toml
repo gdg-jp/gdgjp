@@ -36,7 +36,7 @@ new_sqlite_classes = ["SubtitleRoom"]
 [[d1_databases]]
 binding = "DB"
 database_name = "gdgjp-live-translate-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "382abc70-177d-4362-9887-ee7b02c5cdeb"
 migrations_dir = "./migrations"
 
 # Worker-to-Worker OIDC stays on Cloudflare's internal network.
