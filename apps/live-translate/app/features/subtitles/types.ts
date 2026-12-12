@@ -86,7 +86,7 @@ export const MAX_VAD_THRESHOLD = 0.4;
 
 export const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
   filterMode: "both",
-  layoutMode: "stacked",
+  layoutMode: "two-column",
   fontSizePx: DEFAULT_FONT_SIZE_PX,
   autoScroll: true,
 };
@@ -100,7 +100,7 @@ export const DEFAULT_VAD_SETTINGS: VadSettings = {
 };
 
 export const DEFAULT_BIDIRECTIONAL_SETTINGS: BidirectionalSettings = {
-  mode: "one-way",
+  mode: "bidirectional",
   languageA: "ja",
   languageB: "en",
   autoPauseOppositeDirection: true,

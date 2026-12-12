@@ -92,6 +92,42 @@ const SinglePaneRow = memo(function SinglePaneRow({
   );
 });
 
+interface PaneItem {
+  entry: SubtitleEntry;
+  text: string;
+  roleKind: "source" | "target";
+}
+
+function buildBidirectionalPaneItems(
+  entries: SubtitleEntry[],
+  pair: BidirectionalLanguagePair,
+  paneLanguage: string,
+): PaneItem[] {
+  return entries
+    .map((entry): PaneItem => {
+      const { textA, textB } = resolveBidirectionalTexts(entry, pair.languageA, pair.languageB);
+      return {
+        entry,
+        text: paneLanguage === pair.languageA ? textA : textB,
+        roleKind: entry.targetLanguageCode === paneLanguage ? "target" : "source",
+      };
+    })
+    .filter((item) => item.text.length > 0);
+}
+
+function buildOneWayPaneItems(
+  entries: SubtitleEntry[],
+  roleKind: PaneItem["roleKind"],
+): PaneItem[] {
+  return entries
+    .map((entry) => ({
+      entry,
+      text: (roleKind === "source" ? entry.sourceText : entry.translatedText).trim(),
+      roleKind,
+    }))
+    .filter((item) => item.text.length > 0);
+}
+
 function resolveSinglePaneHeader(
   filterMode: DisplayFilterMode,
   targetLabel: string,
@@ -149,34 +185,16 @@ export function SubtitleStream({
     : "原文（自動検出）";
 
   const topPaneItems = useMemo(() => {
-    const mapped = entries
-      .map((entry) => ({
-        entry,
-        text: bidirectionalPair
-          ? resolveBidirectionalTexts(
-              entry,
-              bidirectionalPair.languageA,
-              bidirectionalPair.languageB,
-            ).textB
-          : entry.sourceText.trim(),
-      }))
-      .filter((item) => item.text.length > 0);
+    const mapped = bidirectionalPair
+      ? buildBidirectionalPaneItems(entries, bidirectionalPair, bidirectionalPair.languageA)
+      : buildOneWayPaneItems(entries, "source");
     return settings.layoutMode === "compact" ? mapped.slice(-3) : mapped;
   }, [bidirectionalPair, entries, settings.layoutMode]);
 
   const bottomPaneItems = useMemo(() => {
-    const mapped = entries
-      .map((entry) => ({
-        entry,
-        text: bidirectionalPair
-          ? resolveBidirectionalTexts(
-              entry,
-              bidirectionalPair.languageA,
-              bidirectionalPair.languageB,
-            ).textA
-          : entry.translatedText.trim(),
-      }))
-      .filter((item) => item.text.length > 0);
+    const mapped = bidirectionalPair
+      ? buildBidirectionalPaneItems(entries, bidirectionalPair, bidirectionalPair.languageB)
+      : buildOneWayPaneItems(entries, "target");
     return settings.layoutMode === "compact" ? mapped.slice(-3) : mapped;
   }, [bidirectionalPair, entries, settings.layoutMode]);
 
@@ -293,10 +311,10 @@ export function SubtitleStream({
             <>
               <section
                 className="lt-subtitle-pane"
-                aria-label={isBidirectional ? langBLabel : "原文字幕"}
+                aria-label={isBidirectional ? langALabel : "原文字幕"}
               >
                 <div className="lt-pane-header">
-                  <span>{isBidirectional ? `${langBLabel}（双方向）` : "原文（自動検出）"}</span>
+                  <span>{isBidirectional ? langALabel : "原文（自動検出）"}</span>
                 </div>
                 <div
                   ref={sourceScrollRef}
@@ -310,7 +328,7 @@ export function SubtitleStream({
                           key={item.entry.id}
                           entry={item.entry}
                           text={item.text}
-                          roleKind={isBidirectional ? "target" : "source"}
+                          roleKind={item.roleKind}
                         />
                       ))}
                     </div>
@@ -320,12 +338,10 @@ export function SubtitleStream({
 
               <section
                 className="lt-subtitle-pane"
-                aria-label={isBidirectional ? langALabel : "翻訳字幕"}
+                aria-label={isBidirectional ? langBLabel : "翻訳字幕"}
               >
                 <div className="lt-pane-header">
-                  <span>
-                    {isBidirectional ? `${langALabel}（双方向）` : `翻訳（${targetLabel}）`}
-                  </span>
+                  <span>{isBidirectional ? langBLabel : `翻訳（${targetLabel}）`}</span>
                 </div>
                 <div
                   ref={targetScrollRef}
@@ -339,7 +355,7 @@ export function SubtitleStream({
                           key={item.entry.id}
                           entry={item.entry}
                           text={item.text}
-                          roleKind="target"
+                          roleKind={item.roleKind}
                         />
                       ))}
                     </div>

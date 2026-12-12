@@ -9,6 +9,10 @@ interface MockSetupOptions {
 
 async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
   await page.addInitScript((initOptions: MockSetupOptions) => {
+    const bidirectionalKey = "gdg-live-translate:bidirectional-settings";
+    if (window.localStorage.getItem(bidirectionalKey) === null) {
+      window.localStorage.setItem(bidirectionalKey, JSON.stringify({ mode: "one-way" }));
+    }
     const state = {
       micMode: initOptions.micMode ?? "success",
       tabMode: initOptions.tabMode ?? "with-audio",

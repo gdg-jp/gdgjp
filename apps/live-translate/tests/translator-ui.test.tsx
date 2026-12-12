@@ -3,6 +3,8 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaDevicesLike } from "~/features/audio/capture";
+import { saveBidirectionalSettings } from "~/features/subtitles/storage";
+import { DEFAULT_BIDIRECTIONAL_SETTINGS } from "~/features/subtitles/types";
 import type {
   TranslationClient,
   TranslationClientStartOptions,
@@ -257,6 +259,7 @@ describe("translator UI integration", () => {
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     window.localStorage.clear();
+    saveBidirectionalSettings({ ...DEFAULT_BIDIRECTIONAL_SETTINGS, mode: "one-way" });
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({

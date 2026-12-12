@@ -24,6 +24,18 @@ export interface DualDirectionStartOptions {
 
 const FLIP_DETECTION_SOURCE_CHARS = 12;
 
+type Direction = "toA" | "toB";
+
+interface DirectionTurn {
+  hasTranslation: boolean;
+  sourceWithoutTranslation: number;
+  pendingSource: string;
+}
+
+function createTurn(): DirectionTurn {
+  return { hasTranslation: false, sourceWithoutTranslation: 0, pendingSource: "" };
+}
+
 export class DualDirectionTranslationManager {
   private activeDirection: ActiveTranslationDirection = "both";
   private statusA: ConnectionStatus = "idle";
@@ -33,10 +45,7 @@ export class DualDirectionTranslationManager {
   private options: DualDirectionStartOptions | null = null;
   private stopped = true;
   private errorReported = false;
-  private turnSourceWithoutTranslationA = 0;
-  private turnSourceWithoutTranslationB = 0;
-  private turnHasTranslationA = false;
-  private turnHasTranslationB = false;
+  private turns: Record<Direction, DirectionTurn> = { toA: createTurn(), toB: createTurn() };
 
   constructor(
     private readonly clientToA: TranslationClient,
@@ -56,10 +65,7 @@ export class DualDirectionTranslationManager {
     this.statusB = "connecting";
     this.detailA = undefined;
     this.detailB = undefined;
-    this.turnSourceWithoutTranslationA = 0;
-    this.turnSourceWithoutTranslationB = 0;
-    this.turnHasTranslationA = false;
-    this.turnHasTranslationB = false;
+    this.resetTurns();
     this.setActiveDirection("both");
     this.emitCombinedStatus();
 
@@ -164,10 +170,7 @@ export class DualDirectionTranslationManager {
     if (this.activeDirection === "both") return;
     const pausedClient = this.activeDirection === "toA" ? this.clientToB : this.clientToA;
     this.setActiveDirection("both");
-    this.turnSourceWithoutTranslationA = 0;
-    this.turnSourceWithoutTranslationB = 0;
-    this.turnHasTranslationA = false;
-    this.turnHasTranslationB = false;
+    this.resetTurns();
     if (recentPreRollChunks && recentPreRollChunks.length > 0) {
       for (const chunk of recentPreRollChunks) {
         pausedClient.sendAudioChunk(chunk);
@@ -175,89 +178,66 @@ export class DualDirectionTranslationManager {
     }
   }
 
-  private handleTranscription(direction: "toA" | "toB", delta: TranscriptionDelta): void {
-    if (this.stopped || !this.options) return;
+  private resetTurns(): void {
+    this.turns = { toA: createTurn(), toB: createTurn() };
+  }
 
+  private handleTranscription(direction: Direction, delta: TranscriptionDelta): void {
+    const options = this.options;
+    if (this.stopped || !options) return;
+
+    const opposite: Direction = direction === "toA" ? "toB" : "toA";
+    const turn = this.turns[direction];
     const hasTranslatedText = Boolean(
       delta.translatedText && delta.translatedText.trim().length > 0,
     );
-    const sourceChunk = (delta.sourceText ?? delta.interimSourceText ?? "").trim();
-
-    if (direction === "toA") {
-      if (hasTranslatedText) {
-        this.turnHasTranslationA = true;
-        this.turnSourceWithoutTranslationA = 0;
-        if (this.activeDirection !== "toA") {
-          this.setActiveDirection("toA");
-          if (this.options.autoPauseOppositeDirection) {
-            this.clientToB.sendAudioStreamEnd?.();
-          }
-        }
-      } else if (!this.turnHasTranslationA && sourceChunk.length > 0) {
-        this.turnSourceWithoutTranslationA += sourceChunk.length;
-      }
-
-      if (
-        this.activeDirection === "toA" &&
-        !this.turnHasTranslationA &&
-        this.turnSourceWithoutTranslationA >= FLIP_DETECTION_SOURCE_CHARS
-      ) {
-        this.setActiveDirection("both");
-      }
-
-      const oppositeSideLocked = this.activeDirection === "toB";
-      if (!oppositeSideLocked || hasTranslatedText) {
-        this.options.callbacks.onTranscription({
-          delta,
-          sourceLanguageCode: this.options.languageB,
-          targetLanguageCode: this.options.languageA,
-        });
-      }
-
-      if (delta.isFinal) {
-        this.turnHasTranslationA = false;
-        this.turnSourceWithoutTranslationA = 0;
-        if (this.activeDirection === "toA") {
-          this.setActiveDirection("both");
-        }
-      }
-      return;
-    }
+    const emit = (forwarded: TranscriptionDelta) => {
+      options.callbacks.onTranscription({
+        delta: forwarded,
+        sourceLanguageCode: direction === "toA" ? options.languageB : options.languageA,
+        targetLanguageCode: direction === "toA" ? options.languageA : options.languageB,
+      });
+    };
 
     if (hasTranslatedText) {
-      this.turnHasTranslationB = true;
-      this.turnSourceWithoutTranslationB = 0;
-      if (this.activeDirection !== "toB") {
-        this.setActiveDirection("toB");
-        if (this.options.autoPauseOppositeDirection) {
-          this.clientToA.sendAudioStreamEnd?.();
+      const bufferedSource = turn.pendingSource;
+      turn.hasTranslation = true;
+      turn.sourceWithoutTranslation = 0;
+      turn.pendingSource = "";
+      this.turns[opposite].pendingSource = "";
+      if (this.activeDirection !== direction) {
+        this.setActiveDirection(direction);
+        if (options.autoPauseOppositeDirection) {
+          (opposite === "toA" ? this.clientToA : this.clientToB).sendAudioStreamEnd?.();
         }
       }
-    } else if (!this.turnHasTranslationB && sourceChunk.length > 0) {
-      this.turnSourceWithoutTranslationB += sourceChunk.length;
+      const sourceText = `${bufferedSource}${delta.sourceText ?? ""}`;
+      emit({ ...delta, sourceText: sourceText.length > 0 ? sourceText : undefined });
+    } else if (turn.hasTranslation) {
+      if (this.activeDirection === direction) {
+        emit(delta);
+      }
+    } else if (delta.sourceText) {
+      turn.pendingSource += delta.sourceText;
+      turn.sourceWithoutTranslation += delta.sourceText.trim().length;
+    } else if (delta.interimSourceText) {
+      turn.sourceWithoutTranslation = Math.max(
+        turn.sourceWithoutTranslation,
+        delta.interimSourceText.trim().length,
+      );
     }
 
     if (
-      this.activeDirection === "toB" &&
-      !this.turnHasTranslationB &&
-      this.turnSourceWithoutTranslationB >= FLIP_DETECTION_SOURCE_CHARS
+      this.activeDirection === direction &&
+      !turn.hasTranslation &&
+      turn.sourceWithoutTranslation >= FLIP_DETECTION_SOURCE_CHARS
     ) {
       this.setActiveDirection("both");
     }
 
-    const oppositeSideLocked = this.activeDirection === "toA";
-    if (!oppositeSideLocked || hasTranslatedText) {
-      this.options.callbacks.onTranscription({
-        delta,
-        sourceLanguageCode: this.options.languageA,
-        targetLanguageCode: this.options.languageB,
-      });
-    }
-
     if (delta.isFinal) {
-      this.turnHasTranslationB = false;
-      this.turnSourceWithoutTranslationB = 0;
-      if (this.activeDirection === "toB") {
+      this.turns[direction] = createTurn();
+      if (this.activeDirection === direction) {
         this.setActiveDirection("both");
       }
     }

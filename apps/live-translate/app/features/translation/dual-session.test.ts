@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  type SubtitleState,
+  resolveBidirectionalTexts,
+  subtitleReducer,
+} from "~/features/subtitles/state";
 import type { TranslationClient, TranslationClientStartOptions } from "./client";
 import {
   type ActiveTranslationDirection,
@@ -207,5 +212,61 @@ describe("DualDirectionTranslationManager", () => {
 
     manager.sendAudioStreamEndTo("toB");
     expect(clientToB.sendAudioStreamEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows one utterance once, with its source in the speaker's language pane", async () => {
+    const clientToA = createFakeClient();
+    const clientToB = createFakeClient();
+    const manager = new DualDirectionTranslationManager(clientToA, clientToB);
+    let state: SubtitleState = { entries: [], activeId: null, sequence: 0 };
+
+    await manager.start({
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: true,
+      callbacks: {
+        onStatusChange: vi.fn(),
+        onTranscription: (event) => {
+          state = subtitleReducer(state, {
+            type: "delta",
+            delta: event.delta,
+            sourceLanguageCode: event.sourceLanguageCode,
+            targetLanguageCode: event.targetLanguageCode,
+          });
+        },
+        onActiveDirectionChange: vi.fn(),
+        onError: vi.fn(),
+      },
+    });
+
+    clientToB.triggerTranscription({ sourceText: "Hello every", isFinal: false });
+    clientToA.triggerTranscription({ sourceText: "Hello every", isFinal: false });
+    clientToB.triggerTranscription({ sourceText: "one, welcome.", isFinal: false });
+    clientToA.triggerTranscription({ sourceText: "one, welcome.", isFinal: false });
+    expect(state.entries).toHaveLength(0);
+
+    clientToA.triggerTranscription({
+      translatedText: "皆さんこんにちは、ようこそ。",
+      isFinal: false,
+    });
+    clientToA.triggerTranscription({ isFinal: true });
+    clientToB.triggerTranscription({ isFinal: true });
+
+    expect(state.entries).toHaveLength(1);
+    expect(resolveBidirectionalTexts(state.entries[0], "ja", "en")).toEqual({
+      textA: "皆さんこんにちは、ようこそ。",
+      textB: "Hello everyone, welcome.",
+    });
+    expect(state.entries[0]).toMatchObject({ sourceLanguageCode: "en", isFinal: true });
+
+    clientToA.triggerTranscription({ sourceText: "質問があります", isFinal: false });
+    clientToB.triggerTranscription({ sourceText: "質問があります", isFinal: false });
+    clientToB.triggerTranscription({ translatedText: "I have a question.", isFinal: true });
+
+    expect(state.entries).toHaveLength(2);
+    expect(resolveBidirectionalTexts(state.entries[1], "ja", "en")).toEqual({
+      textA: "質問があります",
+      textB: "I have a question.",
+    });
   });
 });
