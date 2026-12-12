@@ -32,6 +32,7 @@ export default defineConfig({
           environment: "happy-dom",
           include: ["app/**/*.{test,spec}.tsx", "tests/**/*.test.tsx"],
           exclude: ["node_modules", "build", ".react-router", "e2e"],
+          execArgv: ["--no-experimental-webstorage"],
         },
       },
     ],
