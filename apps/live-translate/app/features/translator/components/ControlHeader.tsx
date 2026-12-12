@@ -91,6 +91,7 @@ export function ControlHeader({
 }: ControlHeaderProps) {
   const statusBadge = getStatusBadgeProps(connectionStatus, statusDetail);
   const levelPercent = Math.round(Math.min(1, Math.max(0, inputLevel)) * 100);
+  const selectableDevices = devices.filter((device) => device.deviceId.trim().length > 0);
   const startDisabled = !canOperate || (audioSource === "mic" ? !micSupported : !tabSupported);
 
   return (
@@ -170,15 +171,19 @@ export function ControlHeader({
                 <Select
                   value={selectedDeviceId}
                   onValueChange={onSelectedDeviceChange}
-                  disabled={isRunning || devices.length === 0}
+                  disabled={isRunning || selectableDevices.length === 0}
                 >
                   <SelectTrigger aria-label="マイク入力デバイス">
                     <SelectValue
-                      placeholder={devices.length === 0 ? "マイクが見つかりません" : "マイクを選択"}
+                      placeholder={
+                        selectableDevices.length === 0
+                          ? "既定のマイク（開始時に許可）"
+                          : "マイクを選択"
+                      }
                     />
                   </SelectTrigger>
                   <SelectContent>
-                    {devices.map((device) => (
+                    {selectableDevices.map((device) => (
                       <SelectItem key={device.deviceId} value={device.deviceId}>
                         {device.label}
                       </SelectItem>

@@ -55,18 +55,26 @@ export async function listAudioInputDevices(
     return [];
   }
   const devices = await mediaDevices.enumerateDevices();
+  const seenIds = new Set<string>();
+  const result: AudioInputDeviceOption[] = [];
   let unnamedIndex = 1;
-  return devices
-    .filter((device) => device.kind === "audioinput")
-    .map((device) => {
-      const label = device.label.trim();
-      if (label.length > 0) {
-        return { deviceId: device.deviceId, label };
-      }
-      const fallback = `マイク ${unnamedIndex}`;
+
+  for (const device of devices) {
+    if (device.kind !== "audioinput") continue;
+    if (device.deviceId.trim().length === 0) continue;
+    if (seenIds.has(device.deviceId)) continue;
+    seenIds.add(device.deviceId);
+
+    const label = device.label.trim();
+    if (label.length > 0) {
+      result.push({ deviceId: device.deviceId, label });
+    } else {
+      result.push({ deviceId: device.deviceId, label: `マイク ${unnamedIndex}` });
       unnamedIndex += 1;
-      return { deviceId: device.deviceId, label: fallback };
-    });
+    }
+  }
+
+  return result;
 }
 
 export async function captureMicrophone(

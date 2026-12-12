@@ -4,6 +4,7 @@ import { type Page, expect, test } from "@playwright/test";
 interface MockSetupOptions {
   micMode?: "success" | "deny";
   tabMode?: "with-audio" | "no-audio";
+  prePermission?: boolean;
 }
 
 async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
@@ -11,6 +12,7 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
     const state = {
       micMode: initOptions.micMode ?? "success",
       tabMode: initOptions.tabMode ?? "with-audio",
+      prePermission: initOptions.prePermission ?? false,
       getUserMediaCalls: [] as unknown[],
       stoppedVideoTracks: 0,
     };
@@ -57,6 +59,9 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
 
     const mockMediaDevices = {
       async enumerateDevices() {
+        if (state.prePermission) {
+          return [{ kind: "audioinput", deviceId: "", label: "" }];
+        }
         return [
           { kind: "audioinput", deviceId: "mic-1", label: "Built-in Mic" },
           { kind: "audioinput", deviceId: "mic-2", label: "USB Conference Mic" },
@@ -93,7 +98,9 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
 }
 
 async function signInAsOrganizer(page: Page) {
-  await page.goto("/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/");
+  await page.goto("/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/", {
+    waitUntil: "networkidle",
+  });
   await expect(page.getByRole("heading", { name: "GDG Live Translate", level: 1 })).toBeVisible();
 }
 
@@ -246,4 +253,23 @@ test("T-10: passes axe WCAG 2.1 AA checks and supports keyboard Tab navigation",
   const startButton = page.getByRole("button", { name: "翻訳を開始" });
   await startButton.focus();
   await expect(startButton).toBeFocused();
+});
+
+test("handles empty pre-permission audioinput deviceId without throwing Select error", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      errors.push(msg.text());
+    }
+  });
+
+  await installMediaMocks(page, { prePermission: true });
+  await signInAsOrganizer(page);
+
+  await expect(page.getByRole("combobox", { name: "マイク入力デバイス" })).toBeDisabled();
+  await expect(page.getByText("既定のマイク（開始時に許可）")).toBeVisible();
+  expect(errors).toEqual([]);
 });

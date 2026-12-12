@@ -25,6 +25,24 @@ describe("audio capture", () => {
     ]);
   });
 
+  it("ignores empty or whitespace deviceId entries and deduplicates repeated audioinput devices", async () => {
+    const mediaDevices: MediaDevicesLike = {
+      enumerateDevices: vi.fn().mockResolvedValue([
+        { kind: "audioinput", deviceId: "", label: "" },
+        { kind: "audioinput", deviceId: "   ", label: "Unnamed" },
+        { kind: "audioinput", deviceId: "mic-1", label: "Built-in Mic" },
+        { kind: "audioinput", deviceId: "mic-1", label: "Built-in Mic Duplicate" },
+        { kind: "audioinput", deviceId: "mic-2", label: "" },
+      ] as MediaDeviceInfo[]),
+    };
+
+    const result = await listAudioInputDevices(mediaDevices);
+    expect(result).toEqual([
+      { deviceId: "mic-1", label: "Built-in Mic" },
+      { deviceId: "mic-2", label: "マイク 1" },
+    ]);
+  });
+
   it("T-01: requests exact deviceId when capturing the second microphone", async () => {
     const fakeStream = {} as MediaStream;
     const getUserMedia = vi.fn().mockResolvedValue(fakeStream);
