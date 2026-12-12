@@ -26,6 +26,12 @@ const CI_WORKSPACES = [
   { directory: "apps/roulette", workspace: "@gdgjp/roulette", build: true, e2e: true },
   { directory: "apps/pr", workspace: "@gdgjp/pr", build: true, e2e: true },
   { directory: "apps/meet", workspace: "@gdgjp/meet", build: true, e2e: true },
+  {
+    directory: "apps/live-translate",
+    workspace: "@gdgjp/live-translate",
+    build: true,
+    e2e: true,
+  },
   { directory: "apps/website", workspace: "@gdgjp/website", build: true, e2e: true },
   {
     directory: "apps/live-checkin",
@@ -173,6 +179,7 @@ const GDG_LIB_DEPENDENTS = new Set([
   "roulette",
   "pr",
   "meet",
+  "live-translate",
 ]);
 
 const GLOBAL_INPUTS = new Set([
@@ -361,6 +368,7 @@ export function classifyChanges(files, { forceAll = false } = {}) {
       "roulette",
       "pr",
       "meet",
+      "live-translate",
     ]) {
       affectedDirectories.add(`apps/${directory}`);
     }

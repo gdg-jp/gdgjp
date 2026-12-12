@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "syncedBaseCommit": "fcbd4474c67783e2b69070a357de613b955149e7",
+  "syncedBaseCommit": "19d2ef795264b945dde415e008deb2980a40f2ba",
   "method": "Bounded exhaustive execution of production TypeScript and SQL in SQLite, with targeted adversarial request interleavings and production-expression mutations.",
   "tools": {
     "node": "v26.3.1",
@@ -317,7 +317,7 @@
     },
     {
       "path": "pnpm-lock.yaml",
-      "sha256": "103a025e5bd3d2f8b2416608f54b35d67dc60ef623bf08fc3713279b1f484267",
+      "sha256": "e693bfa72928860a1666044180288b1f0133c94c1386ced3c007bde8c7ddf33f",
       "role": "tool-config"
     },
     {

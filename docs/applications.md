@@ -80,6 +80,13 @@ Applications live in `apps/` and shared libraries in `packages/`. Workspace glob
   Cloudflare Workers and an `apps/accounts/` relying party; Stage 01 holds auth tables in D1 (`DB`)
   and the `ACCOUNTS` service binding, with `ACCOUNTS_DIRECTORY` RPC, Google OAuth/APIs, `MEET_JOBS`
   Queue, and Workspace Events / cron landing in Stages 02–06.
+- `apps/live-translate/` is the real-time event subtitle translator (`translate.gdgs.jp`):
+  organizers capture microphone or browser-tab audio in Chromium and stream 16 kHz PCM directly to
+  Gemini Live API (`gemini-4-live-translate`, configured via `GEMINI_LIVE_TRANSLATE_MODEL`) to
+  render low-latency bilingual subtitles without audio playback. React Router v7 SSR on Cloudflare
+  Workers and an `apps/accounts/` relying party; D1 (`DB`) holds only auth tables (`user`,
+  `oidc_session`) and `ACCOUNTS` service binding authorizes organizers to mint short-lived Gemini
+  ephemeral tokens via `POST /api/auth/ephemeral-token` (`apps/live-translate/docs/`).
 - `apps/agent/` is the knowledge-platform front door for Discord and Google Chat
   (`agent.gdgs.jp`, v2 Stage 05): a plain Cloudflare Worker (D1, KV, one `PendingSweeper`
   Durable Object, `WIKI` service binding) that verifies webhooks, links chat accounts to GDG
