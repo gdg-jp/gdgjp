@@ -879,6 +879,17 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
 }, testInfo) => {
   const captureShot = async (targetPage: Page, name: string) => {
     const filePath = testInfo.outputPath(`${name}.png`);
+    await targetPage.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY,
+          )
+          .map((animation) => animation.finished),
+      ),
+    );
     await targetPage.screenshot({ path: filePath, fullPage: true });
     await testInfo.attach(name, { path: filePath, contentType: "image/png" });
   };
