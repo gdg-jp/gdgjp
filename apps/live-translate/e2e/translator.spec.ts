@@ -960,6 +960,11 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
   await captureShot(page, "settings-sheet");
   await page.getByRole("button", { name: "閉じる" }).last().click();
 
+  await page.getByRole("button", { name: "参加者用ページ" }).click();
+  await expect(page.getByLabel("参加者用ページの URL")).toHaveValue(/\/watch\/.+mode=attendee/);
+  await captureShot(page, "share-attendee");
+  await page.keyboard.press("Escape");
+
   await page.getByRole("button", { name: "会場ディスプレイ" }).click();
   const [displayPage] = await Promise.all([
     page.waitForEvent("popup"),
