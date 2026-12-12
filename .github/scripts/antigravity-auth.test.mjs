@@ -55,3 +55,11 @@ test("the login workflow waits for the code in a separate run that is not queued
   assert.equal(put.env.LOGIN_CODE, "${{ inputs.code }}");
   assert.doesNotMatch(put.run, /inputs\.code/);
 });
+
+test("the Antigravity installer gets only the flags install.sh accepts", async () => {
+  for (const name of ["ai-login.yml", "ai-review.yml"]) {
+    const text = await readFile(new URL(`../workflows/${name}`, import.meta.url), "utf8");
+    const install = /install\.sh \| bash -s -- (.+)$/m.exec(text)?.[1];
+    assert.equal(install, '--dir "$HOME/.local/bin"', name);
+  }
+});
