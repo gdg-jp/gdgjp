@@ -167,7 +167,7 @@ test("T-01 & T-05: selects 2nd mic, streams subtitles, and switches display mode
   await expect(subtitleContainer.getByText("DevFest へようこそ")).toBeVisible();
   await expect(subtitleContainer.getByText("Welcome to DevFest")).toHaveCount(0);
 
-  await page.getByRole("radio", { name: "英語のみ" }).click();
+  await page.getByRole("radio", { name: "原文のみ" }).click();
   await expect(subtitleContainer.getByText("Welcome to DevFest")).toBeVisible();
   await expect(subtitleContainer.getByText("DevFest へようこそ")).toHaveCount(0);
 
@@ -272,4 +272,84 @@ test("handles empty pre-permission audioinput deviceId without throwing Select e
   await expect(page.getByRole("combobox", { name: "マイク入力デバイス" })).toBeDisabled();
   await expect(page.getByText("既定のマイク（開始時に許可）")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("account menu has opaque background, supports searchable 78 languages, and scrolls dual panes independently", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: "auth_tokens/e2e-token",
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }));
+        for (let i = 1; i <= 12; i += 1) {
+          ws.send(
+            JSON.stringify({
+              serverContent: {
+                inputTranscription: {
+                  text: `Speaker continuous English sentence number ${i} discussing real-time translation architectures at GDG Japan DevFest. `,
+                },
+                outputTranscription: {
+                  text: `GDG Japan DevFestでリアルタイム翻訳アーキテクチャについて解説している英語発話パート${i}番目の連続日本語字幕です。`,
+                },
+                turnComplete: false,
+              },
+            }),
+          );
+        }
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "Account menu" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  const menuBg = await menu.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(menuBg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(menuBg).not.toBe("transparent");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "翻訳先の言語" }).click();
+  const searchInput = page.getByRole("combobox", { name: "翻訳先の言語を検索" });
+  await searchInput.fill("韓国");
+  await page.getByRole("option", { name: /韓国語/ }).click();
+  await expect(page.getByRole("button", { name: "翻訳先の言語" })).toContainText("韓国語へ翻訳");
+  await expect(page.getByRole("radio", { name: "韓国語のみ" })).toBeVisible();
+
+  await page.reload({ waitUntil: "networkidle" });
+  await expect(page.getByRole("button", { name: "翻訳先の言語" })).toContainText("韓国語へ翻訳");
+  await expect(page.getByRole("radio", { name: "韓国語のみ" })).toBeVisible();
+
+  await page.getByRole("button", { name: "翻訳先の言語" }).click();
+  await page.getByRole("combobox", { name: "翻訳先の言語を検索" }).fill("ja");
+  await page.getByRole("option", { name: /日本語/ }).click();
+  await expect(page.getByRole("radio", { name: "日本語のみ" })).toBeVisible();
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+
+  const sourcePane = page.getByTestId("source-subtitle-pane");
+  const targetPane = page.getByTestId("target-subtitle-pane");
+  await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
+  await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
+
+  await page.getByRole("radio", { name: "2カラム" }).click();
+  await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
+  await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
 });

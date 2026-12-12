@@ -44,6 +44,29 @@ function mergeText(current: string, incoming: string | undefined): string {
   return `${current}${incoming}`;
 }
 
+const SENTENCE_END_PATTERN = /[。！？.!?]["'」』)\]]*\s*$/;
+
+function shouldAutoSegment(sourceText: string, translatedText: string): boolean {
+  const sourceTrimmed = sourceText.trim();
+  const targetTrimmed = translatedText.trim();
+  const sourceEnded = SENTENCE_END_PATTERN.test(sourceTrimmed);
+  const targetEnded = SENTENCE_END_PATTERN.test(targetTrimmed);
+
+  if (sourceTrimmed.length >= 100 && targetTrimmed.length >= 45 && sourceEnded && targetEnded) {
+    return true;
+  }
+  if (targetTrimmed.length >= 160 && targetEnded) {
+    return true;
+  }
+  if (sourceTrimmed.length >= 240 && sourceEnded) {
+    return true;
+  }
+  if (sourceTrimmed.length >= 450 || targetTrimmed.length >= 300) {
+    return true;
+  }
+  return false;
+}
+
 export function subtitleReducer(state: SubtitleState, action: SubtitleAction): SubtitleState {
   if (action.type === "clear") {
     return { entries: [], activeId: null, sequence: state.sequence };
@@ -73,21 +96,25 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
     }
     const nextSequence = state.sequence + 1;
     const id = `sub-${nextSequence}`;
+    const nextSource = delta.sourceText ?? delta.interimSourceText ?? "";
+    const nextTranslated = delta.translatedText ?? "";
+    const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
     const newEntry: SubtitleEntry = {
       id,
       timestamp: action.timestamp ?? Date.now(),
-      sourceText: delta.sourceText ?? delta.interimSourceText ?? "",
-      translatedText: delta.translatedText ?? "",
+      sourceText: nextSource,
+      translatedText: nextTranslated,
       targetLanguageCode,
-      isFinal: delta.isFinal,
+      isFinal: finalized,
     };
     return {
       entries: appendBounded(state.entries, newEntry),
-      activeId: delta.isFinal ? null : id,
+      activeId: finalized ? null : id,
       sequence: nextSequence,
     };
   }
 
+  let didFinalize = delta.isFinal;
   const updatedEntries = state.entries.map((entry) => {
     if (entry.id !== state.activeId) return entry;
     const nextSource = delta.sourceText
@@ -96,18 +123,22 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
         ? delta.interimSourceText
         : entry.sourceText;
     const nextTranslated = mergeText(entry.translatedText, delta.translatedText);
+    const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
+    if (finalized) {
+      didFinalize = true;
+    }
     return {
       ...entry,
       sourceText: nextSource,
       translatedText: nextTranslated,
-      isFinal: delta.isFinal ? true : entry.isFinal,
+      isFinal: finalized ? true : entry.isFinal,
     };
   });
 
   return {
     ...state,
     entries: updatedEntries,
-    activeId: delta.isFinal ? null : state.activeId,
+    activeId: didFinalize ? null : state.activeId,
   };
 }
 

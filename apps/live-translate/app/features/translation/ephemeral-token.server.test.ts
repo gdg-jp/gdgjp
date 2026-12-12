@@ -46,6 +46,18 @@ describe("ephemeral token issuance", () => {
         customVocabulary: ["Cloudflare"],
       },
     });
+
+    for (const code of ["ko", "zh-Hant", "fr", "pt-BR", "nb"]) {
+      expect(parseTokenRequestBody({ targetLanguageCode: code })).toEqual({
+        ok: true,
+        value: {
+          targetLanguageCode: code,
+          echoTargetLanguage: false,
+          systemInstruction: undefined,
+          customVocabulary: undefined,
+        },
+      });
+    }
   });
 
   it("T-15: mints a locked v1beta ephemeral token with bidiGenerateContentSetup", async () => {

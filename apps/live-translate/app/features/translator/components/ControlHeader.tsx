@@ -17,7 +17,7 @@ import { GdgAccountMenu } from "@gdgjp/gdg-lib/ui";
 import type { AudioInputDeviceOption } from "~/features/audio/capture";
 import type { AudioSourceType } from "~/features/subtitles/types";
 import type { ConnectionStatus } from "~/features/translation/client";
-import { SUPPORTED_LANGUAGES } from "~/features/translation/languages";
+import { LanguageCombobox } from "./LanguageCombobox";
 
 export interface ControlHeaderProps {
   user: {
@@ -193,24 +193,11 @@ export function ControlHeader({
               </div>
             )}
 
-            <div className="w-36">
-              <Select
-                value={targetLanguageCode}
-                onValueChange={onTargetLanguageChange}
-                disabled={isRunning}
-              >
-                <SelectTrigger aria-label="翻訳先の言語">
-                  <SelectValue placeholder="翻訳先言語" />
-                </SelectTrigger>
-                <SelectContent>
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <SelectItem key={lang.code} value={lang.code}>
-                      {lang.label}へ翻訳
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <LanguageCombobox
+              value={targetLanguageCode}
+              onChange={onTargetLanguageChange}
+              disabled={isRunning}
+            />
           </Inline>
 
           <Inline className="items-center">

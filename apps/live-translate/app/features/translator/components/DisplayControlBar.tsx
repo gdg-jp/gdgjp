@@ -18,9 +18,11 @@ import {
   MIN_FONT_SIZE_PX,
   type SubtitleLayoutMode,
 } from "~/features/subtitles/types";
+import { getLanguageLabel } from "~/features/translation/languages";
 
 export interface DisplayControlBarProps {
   settings: DisplaySettings;
+  targetLanguageCode: string;
   onUpdateSettings: (patch: Partial<DisplaySettings>) => void;
   onClearSubtitles: () => void;
   hasSubtitles: boolean;
@@ -28,12 +30,32 @@ export interface DisplayControlBarProps {
 
 const FONT_STEP_PX = 4;
 
+function normalizeFilterMode(
+  filterMode: DisplayFilterMode,
+  targetLanguageCode: string,
+): "both" | "target-only" | "source-only" {
+  if (filterMode === "target-only" || filterMode === "source-only") {
+    return filterMode;
+  }
+  if (filterMode === "ja-only") {
+    return targetLanguageCode === "ja" ? "target-only" : "source-only";
+  }
+  if (filterMode === "en-only") {
+    return targetLanguageCode === "en" ? "target-only" : "source-only";
+  }
+  return "both";
+}
+
 export function DisplayControlBar({
   settings,
+  targetLanguageCode,
   onUpdateSettings,
   onClearSubtitles,
   hasSubtitles,
 }: DisplayControlBarProps) {
+  const targetLabel = getLanguageLabel(targetLanguageCode);
+  const activeFilterMode = normalizeFilterMode(settings.filterMode, targetLanguageCode);
+
   return (
     <section className="lt-control-bar" aria-label="字幕表示設定">
       <div className="lt-controls-inner flex flex-wrap items-center justify-between gap-3">
@@ -42,7 +64,7 @@ export function DisplayControlBar({
             type="single"
             className="lt-toggle-group"
             aria-label="表示言語モード"
-            value={settings.filterMode}
+            value={activeFilterMode}
             onValueChange={(value) => {
               if (value) {
                 onUpdateSettings({ filterMode: value as DisplayFilterMode });
@@ -52,11 +74,11 @@ export function DisplayControlBar({
             <ToggleGroupItem value="both" className="lt-touch-target px-3">
               両方表示
             </ToggleGroupItem>
-            <ToggleGroupItem value="ja-only" className="lt-touch-target px-3">
-              日本語のみ
+            <ToggleGroupItem value="target-only" className="lt-touch-target px-3">
+              {targetLabel}のみ
             </ToggleGroupItem>
-            <ToggleGroupItem value="en-only" className="lt-touch-target px-3">
-              英語のみ
+            <ToggleGroupItem value="source-only" className="lt-touch-target px-3">
+              原文のみ
             </ToggleGroupItem>
           </ToggleGroup>
 
@@ -72,7 +94,7 @@ export function DisplayControlBar({
             }}
           >
             <ToggleGroupItem value="stacked" className="lt-touch-target px-3">
-              上下ペア
+              上下分割
             </ToggleGroupItem>
             <ToggleGroupItem value="two-column" className="lt-touch-target px-3">
               2カラム

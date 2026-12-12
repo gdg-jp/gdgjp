@@ -98,6 +98,7 @@ function Harness({
         />
         <DisplayControlBar
           settings={session.displaySettings}
+          targetLanguageCode={session.targetLanguageCode}
           onUpdateSettings={session.updateDisplaySettings}
           onClearSubtitles={session.clearSubtitles}
           hasSubtitles={session.subtitles.length > 0}
@@ -116,6 +117,7 @@ function Harness({
         <SubtitleStream
           entries={session.subtitles}
           settings={session.displaySettings}
+          targetLanguageCode={session.targetLanguageCode}
           isRunning={session.isRunning}
         />
       </div>
@@ -219,11 +221,11 @@ describe("translator UI integration", () => {
     expect(container.textContent).toContain("こんにちは GDG");
     expect(container.textContent).not.toContain("Hello GDG");
 
-    const enOnlyButton = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "英語のみ",
+    const sourceOnlyButton = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "原文のみ",
     );
     await act(async () => {
-      enOnlyButton?.click();
+      sourceOnlyButton?.click();
     });
     expect(container.textContent).toContain("Hello GDG");
     expect(container.textContent).not.toContain("こんにちは GDG");

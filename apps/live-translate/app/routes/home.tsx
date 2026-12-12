@@ -60,6 +60,7 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
 
       <DisplayControlBar
         settings={session.displaySettings}
+        targetLanguageCode={session.targetLanguageCode}
         onUpdateSettings={session.updateDisplaySettings}
         onClearSubtitles={session.clearSubtitles}
         hasSubtitles={session.subtitles.length > 0}
@@ -80,6 +81,7 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
       <SubtitleStream
         entries={session.subtitles}
         settings={session.displaySettings}
+        targetLanguageCode={session.targetLanguageCode}
         isRunning={session.isRunning}
       />
     </div>

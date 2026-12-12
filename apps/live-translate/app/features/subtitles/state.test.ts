@@ -111,4 +111,49 @@ describe("subtitle state management", () => {
       usedTargetFallback: true,
     });
   });
+
+  it("auto-segments continuous speech without turnComplete at sentence boundaries", () => {
+    let state = subtitleReducer(INITIAL_SUBTITLE_STATE, {
+      type: "delta",
+      targetLanguageCode: "ja",
+      timestamp: 100,
+      delta: {
+        sourceText:
+          "Welcome everyone to GDG Japan DevFest today, where we will explore live translation.",
+        translatedText: "皆さん本日のGDG Japan DevFestへようこそ、ライブ翻訳を探求します。",
+        isFinal: false,
+      },
+    });
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0]?.isFinal).toBe(false);
+    expect(state.activeId).toBe("sub-1");
+
+    state = subtitleReducer(state, {
+      type: "delta",
+      targetLanguageCode: "ja",
+      timestamp: 200,
+      delta: {
+        sourceText: " Let us begin with our first technical demonstration now.",
+        translatedText: "最初の技術デモから始めましょう。",
+        isFinal: false,
+      },
+    });
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0]?.isFinal).toBe(true);
+    expect(state.activeId).toBeNull();
+
+    state = subtitleReducer(state, {
+      type: "delta",
+      targetLanguageCode: "ja",
+      timestamp: 300,
+      delta: {
+        sourceText: "This second sentence starts a fresh subtitle segment automatically.",
+        translatedText: "この2文目は自動的に新しい字幕セグメントを開始します。",
+        isFinal: false,
+      },
+    });
+    expect(state.entries).toHaveLength(2);
+    expect(state.entries[1]?.id).toBe("sub-2");
+    expect(state.entries[1]?.sourceText).toContain("second sentence");
+  });
 });
