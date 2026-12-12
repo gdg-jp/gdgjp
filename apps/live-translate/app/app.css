@@ -78,23 +78,6 @@
 
 .lt-toggle-group {
   background: var(--gdg-neutral);
-  border: 1px solid var(--gdg-border);
-}
-
-.lt-toggle-group .gdg-toggle-group-item {
-  color: var(--gdg-muted);
-}
-
-.lt-toggle-group .gdg-toggle-group-item:hover {
-  color: var(--gdg-text);
-  background: var(--gdg-hover);
-}
-
-.lt-toggle-group .gdg-toggle-group-item[data-state="on"] {
-  background: var(--gdg-selected);
-  color: var(--gdg-text);
-  font-weight: 700;
-  box-shadow: inset 0 0 0 1.5px var(--gdg-link), var(--gdg-shadow-sm);
 }
 
 .lt-account-menu .bg-muted {
