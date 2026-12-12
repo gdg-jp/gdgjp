@@ -5,6 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  AntigravityRunner,
+  ClaudeRunner,
+  SIGN_IN_HINTS,
+  resolveModel,
+} from "./ai-review-agents.mjs";
 import { Preview, selectPreviewApp } from "./ai-review-preview.mjs";
 import { CONTEXT_WINDOW, SessionStore, rollouts } from "./ai-review-sessions.mjs";
 import { AppTokenSource, GitHubClient, readAuthSecrets, redact } from "./codex-auth.mjs";
@@ -1094,7 +1100,7 @@ export class ReviewRepository {
   }
 }
 
-function run(command, args, { cwd, env, input, timeoutMs = 0 } = {}) {
+export function run(command, args, { cwd, env, input, timeoutMs = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
@@ -1308,11 +1314,21 @@ export async function startPreview(previews, pr, dir, files) {
   const preview = previews(pr);
   try {
     const ready = await preview.start({ dir, app });
-    return { info: { ...ready, app }, config: preview.codexConfig(), stop: () => preview.stop() };
+    return {
+      info: { ...ready, app },
+      config: preview.codexConfig(),
+      mcp: preview.mcpServer?.() ?? null,
+      stop: () => preview.stop(),
+    };
   } catch (error) {
     console.log(`::warning::The preview of apps/${app} for #${pr.number} did not start`);
     await preview.stop().catch(() => undefined);
-    return { info: { app, error: error.message }, config: [], stop: async () => undefined };
+    return {
+      info: { app, error: error.message },
+      config: [],
+      mcp: null,
+      stop: async () => undefined,
+    };
   }
 }
 
@@ -1396,6 +1412,7 @@ async function handleWork({
         }),
         schema: VERIFY_SCHEMA,
         config: preview?.config,
+        mcp: preview?.mcp ?? null,
         thread: pr.number,
       }),
       codex.secrets,
@@ -1448,6 +1465,7 @@ async function handleWork({
         }),
         schema: REVIEW_SCHEMA,
         config: preview?.config,
+        mcp: preview?.mcp ?? null,
         thread: pr.number,
       }),
       codex.secrets,
@@ -1482,7 +1500,7 @@ async function writeOutput(name, value) {
   console.log(`${name}=${value}`);
 }
 
-export async function plan({ repo, event, authAvailable }) {
+export async function plan({ repo, event, authAvailable, signInHint = SIGN_IN_HINTS.codex }) {
   const target = eventPullRequest(event);
   const numbers = target ? [target] : await repo.openPullRequests();
   const work = [];
@@ -1501,7 +1519,7 @@ export async function plan({ repo, event, authAvailable }) {
       if (!(await authAvailable())) {
         await repo.publishGate(pr, {
           state: "error",
-          description: "Codex is not signed in; run the AI login workflow",
+          description: signInHint,
         });
         continue;
       }
@@ -1543,6 +1561,38 @@ export async function checkSandbox(codexHome) {
   );
 }
 
+export async function createRunner(choice, tokens) {
+  const shared = [
+    ...tokens.issued,
+    ...(process.env.GITHUB_TOKEN ? [process.env.GITHUB_TOKEN] : []),
+  ];
+  const { model, effort } = choice;
+  if (choice.provider === "claude") {
+    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    if (!token) throw new Error("CLAUDE_CODE_OAUTH_TOKEN must be set");
+    return new ClaudeRunner({ model, effort, token, secrets: [token, ...shared], run });
+  }
+  if (choice.provider === "antigravity") {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("GEMINI_API_KEY must be set");
+    return new AntigravityRunner({ model, effort, apiKey, secrets: [apiKey, ...shared], run });
+  }
+  const codexHome = process.env.CODEX_HOME;
+  return new CodexRunner({
+    codexHome,
+    model,
+    effort,
+    secrets: [...(await readAuthSecrets(join(codexHome, "auth.json"))), ...shared],
+    sessions: process.env.CODEX_SESSIONS_DIR
+      ? new SessionStore({
+          dir: process.env.CODEX_SESSIONS_DIR,
+          codexHome,
+          secret: process.env.AI_REVIEW_SIGNING_KEY,
+        })
+      : null,
+  });
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const repository = process.env.GITHUB_REPOSITORY;
@@ -1557,20 +1607,32 @@ async function main() {
   const runUrl = `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
 
   if (command === "plan" || command === "agent") setSigningKey(process.env.AI_REVIEW_SIGNING_KEY);
+  const choice = resolveModel({
+    model: process.env.CODE_REVIEW_AI_MODEL,
+    effort: process.env.CODE_REVIEW_AI_EFFORT,
+  });
 
   if (command === "plan") {
     const event = process.env.GITHUB_EVENT_PATH
       ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"))
       : {};
     let available;
+    const signedIn = {
+      codex: async () => (await actions.latestArtifact("codex-auth")) !== null,
+      claude: async () => process.env.CLAUDE_SIGNED_IN === "true",
+      antigravity: async () => process.env.ANTIGRAVITY_SIGNED_IN === "true",
+    }[choice.provider];
+    console.log(`GDG-chan reviews with ${choice.provider} ${choice.label}.`);
     const work = await plan({
       repo,
       event,
+      signInHint: SIGN_IN_HINTS[choice.provider],
       authAvailable: async () => {
-        available ??= (await actions.latestArtifact("codex-auth")) !== null;
+        available ??= await signedIn();
         return available;
       },
     });
+    await writeOutput("provider", choice.provider);
     await writeOutput("numbers", work.join(","));
     return;
   }
@@ -1585,25 +1647,7 @@ async function main() {
       .split(",")
       .map((value) => Number(value))
       .filter((value) => Number.isInteger(value) && value > 0);
-    const codexHome = process.env.CODEX_HOME;
-    const model = process.env.CODEX_MODEL;
-    const codex = new CodexRunner({
-      codexHome,
-      model,
-      effort: process.env.CODEX_EFFORT,
-      secrets: [
-        ...(await readAuthSecrets(join(codexHome, "auth.json"))),
-        ...tokens.issued,
-        ...(process.env.GITHUB_TOKEN ? [process.env.GITHUB_TOKEN] : []),
-      ],
-      sessions: process.env.CODEX_SESSIONS_DIR
-        ? new SessionStore({
-            dir: process.env.CODEX_SESSIONS_DIR,
-            codexHome,
-            secret: process.env.AI_REVIEW_SIGNING_KEY,
-          })
-        : null,
-    });
+    const codex = await createRunner(choice, tokens);
     tokens.onIssue = (token) => codex.secrets.push(token);
     const root = join(tmpdir(), "codex-review-worktrees");
     await mkdir(root, { recursive: true });
@@ -1621,11 +1665,13 @@ async function main() {
           number,
           runId: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`,
           runUrl,
-          model: `${model} (${process.env.CODEX_EFFORT})`,
+          model: choice.label,
         });
       } catch (error) {
         failed = true;
-        console.error(`::error::Codex agent failed on #${number}: ${error.message}`);
+        console.error(
+          `::error::The ${choice.provider} agent failed on #${number}: ${error.message}`,
+        );
         const pr = await repo.pullRequest(number).catch(() => null);
         if (pr) {
           await repo

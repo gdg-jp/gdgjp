@@ -386,7 +386,7 @@ test("hosted CI publishes the summary the gate reads, and the gate can read it f
   assert.equal(acl.with.path, "local_data/pstack/acl-boundaries/");
   const plan = review.jobs.plan.steps.find((step) => step.uses?.startsWith("actions/checkout"));
   assert.match(plan.with["sparse-checkout"], /^scripts$/m);
-  const agent = review.jobs.agent.steps.find((step) => step.name === "Run Codex agent");
+  const agent = review.jobs.agent.steps.find((step) => step.name === "Run the review agent");
   assert.equal(agent.env.GITHUB_TOKEN, "${{ github.token }}");
   assert.equal(review.jobs.agent.permissions.contents, "read");
 });
