@@ -2,6 +2,7 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
 export default [
   index("routes/home.tsx"),
+  route("display", "routes/display.tsx"),
   route("signin", "routes/signin.tsx"),
   route("no-chapter", "routes/no-chapter.tsx"),
   route("api/auth/ephemeral-token", "routes/api.auth.ephemeral-token.ts"),

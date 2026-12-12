@@ -42,6 +42,9 @@ export interface ControlHeaderProps {
   inputLevel: number;
   micSupported: boolean;
   tabSupported: boolean;
+  contextOverLimit?: boolean;
+  isContextApplied?: boolean;
+  hasUnappliedContextChanges?: boolean;
   onStart: () => void;
   onStop: () => void;
 }
@@ -86,13 +89,17 @@ export function ControlHeader({
   inputLevel,
   micSupported,
   tabSupported,
+  contextOverLimit = false,
+  isContextApplied = false,
+  hasUnappliedContextChanges = false,
   onStart,
   onStop,
 }: ControlHeaderProps) {
   const statusBadge = getStatusBadgeProps(connectionStatus, statusDetail);
   const levelPercent = Math.round(Math.min(1, Math.max(0, inputLevel)) * 100);
   const selectableDevices = devices.filter((device) => device.deviceId.trim().length > 0);
-  const startDisabled = !canOperate || (audioSource === "mic" ? !micSupported : !tabSupported);
+  const startDisabled =
+    !canOperate || contextOverLimit || (audioSource === "mic" ? !micSupported : !tabSupported);
 
   return (
     <header className="lt-header">
@@ -106,6 +113,10 @@ export function ControlHeader({
             <Badge tone={statusBadge.tone} aria-live="polite">
               {statusBadge.label}
             </Badge>
+            {isContextApplied && !hasUnappliedContextChanges && (
+              <Badge tone="info">コンテキスト適用中</Badge>
+            )}
+            {hasUnappliedContextChanges && <Badge tone="warning">コンテキスト未適用</Badge>}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

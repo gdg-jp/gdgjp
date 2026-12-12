@@ -252,3 +252,53 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+.lt-context-sheet {
+  width: min(520px, calc(100vw - 24px));
+  padding: 24px;
+}
+
+.lt-projector-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--gdg-background);
+}
+
+.lt-subtitle-viewport--projector {
+  height: 100%;
+  padding: 16px 24px;
+}
+
+.lt-subtitle-panes--projector {
+  height: 100%;
+  max-height: none;
+}
+
+.lt-projector-overlay {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  z-index: var(--gdg-layer-popup);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--gdg-radius-md);
+  background: var(--gdg-surface);
+  border: 1px solid var(--gdg-border);
+  box-shadow: var(--gdg-shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--gdg-motion-popup) var(--gdg-ease-out);
+}
+
+.lt-projector-shell:hover .lt-projector-overlay,
+.lt-projector-overlay:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}

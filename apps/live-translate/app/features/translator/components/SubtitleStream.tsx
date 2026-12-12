@@ -10,6 +10,7 @@ export interface SubtitleStreamProps {
   settings: DisplaySettings;
   targetLanguageCode: string;
   isRunning: boolean;
+  projectorMode?: boolean;
 }
 
 const DualPaneEntryRow = memo(function DualPaneEntryRow({
@@ -82,6 +83,7 @@ export function SubtitleStream({
   settings,
   targetLanguageCode,
   isRunning,
+  projectorMode = false,
 }: SubtitleStreamProps) {
   const sourceScrollRef = useRef<HTMLDivElement | null>(null);
   const targetScrollRef = useRef<HTMLDivElement | null>(null);
@@ -154,16 +156,30 @@ export function SubtitleStream({
     "--subtitle-font-size": `${settings.fontSizePx}px`,
   } as CSSProperties;
 
-  const containerClassName =
+  const baseContainerClassName =
     !isDualPane || entries.length === 0
       ? "lt-subtitle-panes lt-subtitle-panes--single"
       : settings.layoutMode === "two-column"
         ? "lt-subtitle-panes lt-subtitle-panes--two-column"
         : "lt-subtitle-panes lt-subtitle-panes--stacked";
 
+  const containerClassName = projectorMode
+    ? `${baseContainerClassName} lt-subtitle-panes--projector`
+    : baseContainerClassName;
+
+  const viewportClassName = projectorMode
+    ? "lt-subtitle-viewport lt-subtitle-viewport--projector"
+    : "lt-subtitle-viewport";
+
   return (
-    <main className="lt-subtitle-viewport">
-      <div className="lt-main-inner flex min-h-0 flex-1 flex-col">
+    <main className={viewportClassName}>
+      <div
+        className={
+          projectorMode
+            ? "flex min-h-0 flex-1 flex-col"
+            : "lt-main-inner flex min-h-0 flex-1 flex-col"
+        }
+      >
         <div
           className={containerClassName}
           style={styleVars}
@@ -174,11 +190,19 @@ export function SubtitleStream({
             <section className="lt-subtitle-pane">
               <div className="lt-pane-scroll flex items-center justify-center">
                 <EmptyState
-                  title={isRunning ? "音声を待機しています" : "翻訳はまだ開始されていません"}
+                  title={
+                    isRunning
+                      ? "音声を待機しています"
+                      : projectorMode
+                        ? "コントローラーからの配信を待機中"
+                        : "翻訳はまだ開始されていません"
+                  }
                   description={
                     isRunning
                       ? "話者の音声が入力されると、ここにリアルタイム字幕が表示されます。"
-                      : "音声ソース（マイクまたは他タブ音声）と翻訳先言語を選択し、「翻訳を開始」を押してください。"
+                      : projectorMode
+                        ? "コントローラー画面で翻訳を開始すると、この画面に字幕と表示設定が自動同期されます。"
+                        : "音声ソース（マイクまたは他タブ音声）と翻訳先言語を選択し、「翻訳を開始」を押してください。"
                   }
                 />
               </div>

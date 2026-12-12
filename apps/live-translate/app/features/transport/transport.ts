@@ -1,14 +1,149 @@
 import type { DisplaySettings, SubtitleEntry } from "~/features/subtitles/types";
 
+export interface SubtitleSyncState {
+  entries: SubtitleEntry[];
+  settings: DisplaySettings;
+  targetLanguageCode: string;
+  isRunning: boolean;
+}
+
 export type SubtitleTransportMessage =
   | { type: "subtitle-sync"; entries: SubtitleEntry[] }
   | { type: "display-settings"; settings: DisplaySettings }
+  | { type: "target-language"; targetLanguageCode: string }
+  | { type: "session-state"; isRunning: boolean }
+  | { type: "state-snapshot"; state: SubtitleSyncState }
+  | { type: "sync-request" }
   | { type: "clear" };
 
 export interface SubtitleTransport {
   publish: (message: SubtitleTransportMessage) => void;
   subscribe: (listener: (message: SubtitleTransportMessage) => void) => () => void;
   close: () => void;
+}
+
+export interface BroadcastChannelLike {
+  postMessage: (message: unknown) => void;
+  close: () => void;
+  addEventListener: (type: "message", listener: (event: MessageEvent) => void) => void;
+  removeEventListener: (type: "message", listener: (event: MessageEvent) => void) => void;
+}
+
+export const DEFAULT_SUBTITLE_CHANNEL = "gdg-live-translate:subtitles";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isDisplaySettings(value: unknown): value is DisplaySettings {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.filterMode === "string" &&
+    typeof value.layoutMode === "string" &&
+    typeof value.fontSizePx === "number" &&
+    typeof value.autoScroll === "boolean"
+  );
+}
+
+function isSubtitleEntry(value: unknown): value is SubtitleEntry {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    typeof value.timestamp === "number" &&
+    typeof value.sourceText === "string" &&
+    typeof value.translatedText === "string" &&
+    typeof value.targetLanguageCode === "string" &&
+    typeof value.isFinal === "boolean"
+  );
+}
+
+export function isSubtitleTransportMessage(value: unknown): value is SubtitleTransportMessage {
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  switch (value.type) {
+    case "subtitle-sync":
+      return Array.isArray(value.entries) && value.entries.every(isSubtitleEntry);
+    case "display-settings":
+      return isDisplaySettings(value.settings);
+    case "target-language":
+      return typeof value.targetLanguageCode === "string";
+    case "session-state":
+      return typeof value.isRunning === "boolean";
+    case "state-snapshot": {
+      if (!isRecord(value.state)) return false;
+      return (
+        Array.isArray(value.state.entries) &&
+        value.state.entries.every(isSubtitleEntry) &&
+        isDisplaySettings(value.state.settings) &&
+        typeof value.state.targetLanguageCode === "string" &&
+        typeof value.state.isRunning === "boolean"
+      );
+    }
+    case "sync-request":
+    case "clear":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function defaultChannelFactory(channelName: string): BroadcastChannelLike | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  return new BroadcastChannel(channelName);
+}
+
+export class BroadcastChannelTransport implements SubtitleTransport {
+  private readonly listeners = new Set<(message: SubtitleTransportMessage) => void>();
+  private channel: BroadcastChannelLike | null = null;
+  private closed = false;
+  private readonly handleMessage = (event: MessageEvent) => {
+    if (this.closed) return;
+    if (!isSubtitleTransportMessage(event.data)) return;
+    for (const listener of this.listeners) {
+      listener(event.data);
+    }
+  };
+
+  constructor(
+    private readonly channelName: string = DEFAULT_SUBTITLE_CHANNEL,
+    private readonly channelFactory: (
+      name: string,
+    ) => BroadcastChannelLike | null = defaultChannelFactory,
+  ) {}
+
+  private ensureChannel(): BroadcastChannelLike | null {
+    if (this.closed) return null;
+    if (this.channel) return this.channel;
+    const created = this.channelFactory(this.channelName);
+    if (!created) return null;
+    created.addEventListener("message", this.handleMessage);
+    this.channel = created;
+    return created;
+  }
+
+  publish(message: SubtitleTransportMessage): void {
+    const ch = this.ensureChannel();
+    if (!ch) return;
+    ch.postMessage(message);
+  }
+
+  subscribe(listener: (message: SubtitleTransportMessage) => void): () => void {
+    this.ensureChannel();
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.listeners.clear();
+    if (this.channel) {
+      this.channel.removeEventListener("message", this.handleMessage);
+      this.channel.close();
+      this.channel = null;
+    }
+  }
 }
 
 export class NoopSubtitleTransport implements SubtitleTransport {
@@ -19,4 +154,13 @@ export class NoopSubtitleTransport implements SubtitleTransport {
   }
 
   close(): void {}
+}
+
+export function createDefaultSubtitleTransport(
+  channelName: string = DEFAULT_SUBTITLE_CHANNEL,
+): SubtitleTransport {
+  if (typeof BroadcastChannel === "undefined") {
+    return new NoopSubtitleTransport();
+  }
+  return new BroadcastChannelTransport(channelName);
 }

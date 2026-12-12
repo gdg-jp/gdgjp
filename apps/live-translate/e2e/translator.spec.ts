@@ -353,3 +353,143 @@ test("account menu has opaque background, supports searchable 78 languages, and 
   await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
   await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
 });
+
+test("T-11: separates /display projector view via BroadcastChannel and passes axe WCAG 2.1 AA", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: "auth_tokens/e2e-p1-token",
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }));
+        ws.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Hello Projector Screen" },
+              outputTranscription: { text: "プロジェクター画面へようこそ" },
+              turnComplete: true,
+            },
+          }),
+        );
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  const [displayPage] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "プロジェクター画面" }).click(),
+  ]);
+  await displayPage.waitForLoadState("networkidle");
+  await expect(displayPage).toHaveURL(/\/display$/);
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+
+  const displayContainer = displayPage.getByTestId("subtitle-container");
+  await expect(displayContainer.getByText("Hello Projector Screen")).toBeVisible();
+  await expect(displayContainer.getByText("プロジェクター画面へようこそ")).toBeVisible();
+
+  await page.getByRole("button", { name: "文字サイズを大きくする" }).click();
+  await expect
+    .poll(async () =>
+      displayContainer.evaluate((el) =>
+        getComputedStyle(el).getPropertyValue("--subtitle-font-size").trim(),
+      ),
+    )
+    .toBe("36px");
+
+  const axeResults = await new AxeBuilder({ page: displayPage })
+    .withTags(["wcag2a", "wcag2aa"])
+    .analyze();
+  expect(axeResults.violations).toEqual([]);
+
+  await displayPage.close();
+});
+
+test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on start, and reconnects on mid-session edit", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  const tokenBodies: Array<Record<string, unknown>> = [];
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    tokenBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: `auth_tokens/e2e-ctx-${tokenBodies.length}`,
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  const setupMessages: Array<Record<string, unknown>> = [];
+  let closedSockets = 0;
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: Record<string, unknown> };
+      if (parsed.setup) {
+        setupMessages.push(parsed.setup);
+        ws.send(JSON.stringify({ setupComplete: {} }));
+      }
+    });
+    ws.onClose(() => {
+      closedSockets += 1;
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  const topicBox = page.getByLabel("技術的背景・トピック説明");
+  await topicBox.fill("x".repeat(4005));
+  await expect(page.getByText("文字数上限を超えています")).toBeVisible();
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "翻訳を開始" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByLabel("登壇タイトル").fill("Edge AI Keynote");
+  await page.getByLabel("技術的背景・トピック説明").fill("Realtime subtitle streaming talk.");
+  await page.getByLabel("専門用語・固有名詞メモ").fill("Cloudflare Workers = エッジ基盤");
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect(page.getByText("コンテキスト適用中")).toBeVisible();
+
+  expect(tokenBodies[0]).toMatchObject({
+    customVocabulary: ["Cloudflare Workers"],
+  });
+  expect(JSON.stringify(setupMessages[0]?.systemInstruction)).toContain("Edge AI Keynote");
+
+  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByLabel("登壇タイトル").fill("Edge AI Keynote Updated");
+  const applyBtn = page.getByRole("button", { name: "変更を適用して再接続" });
+  await expect(applyBtn).toBeEnabled();
+  await applyBtn.click();
+
+  await expect.poll(() => setupMessages.length).toBe(2);
+  expect(closedSockets).toBeGreaterThanOrEqual(1);
+  expect(JSON.stringify(setupMessages[1]?.systemInstruction)).toContain("Edge AI Keynote Updated");
+});

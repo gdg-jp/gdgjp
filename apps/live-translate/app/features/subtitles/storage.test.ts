@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   clampFontSizePx,
+  loadContextPreset,
   loadDisplaySettings,
   loadTargetLanguage,
+  saveContextPreset,
   saveDisplaySettings,
   saveTargetLanguage,
 } from "./storage";
-import { DEFAULT_DISPLAY_SETTINGS, MAX_FONT_SIZE_PX, MIN_FONT_SIZE_PX } from "./types";
+import {
+  DEFAULT_DISPLAY_SETTINGS,
+  EMPTY_CONTEXT_PRESET,
+  MAX_FONT_SIZE_PX,
+  MIN_FONT_SIZE_PX,
+} from "./types";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -62,5 +69,27 @@ describe("subtitle display settings storage", () => {
       autoScroll: false,
     });
     expect(loadTargetLanguage(storage)).toBe("en");
+  });
+
+  it("persists and restores context presets and falls back safely on invalid JSON", () => {
+    const storage = createMemoryStorage();
+    expect(loadContextPreset(storage)).toEqual(EMPTY_CONTEXT_PRESET);
+
+    saveContextPreset(
+      {
+        talkTitle: "Cloudflare Workers Keynote",
+        topicSummary: "Low-latency edge architectures",
+        glossaryText: "Durable Objects = 状態付きエッジ実行環境",
+      },
+      storage,
+    );
+    expect(loadContextPreset(storage)).toEqual({
+      talkTitle: "Cloudflare Workers Keynote",
+      topicSummary: "Low-latency edge architectures",
+      glossaryText: "Durable Objects = 状態付きエッジ実行環境",
+    });
+
+    storage.setItem("gdg-live-translate:context-preset", "{broken-json");
+    expect(loadContextPreset(storage)).toEqual(EMPTY_CONTEXT_PRESET);
   });
 });

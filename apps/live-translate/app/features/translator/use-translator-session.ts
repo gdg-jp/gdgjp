@@ -1,4 +1,4 @@
-import { useHydrated, useLatest, useMountEffect } from "@gdgjp/gdg-lib/react";
+import { useHydrated, useLatest, useMountEffect, useValueChange } from "@gdgjp/gdg-lib/react";
 import { useCallback, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import {
   AudioCaptureError,
@@ -15,22 +15,36 @@ import {
 import { INITIAL_SUBTITLE_STATE, subtitleReducer } from "~/features/subtitles/state";
 import {
   clampFontSizePx,
+  getContextPresetSnapshot,
   getDisplaySettingsSnapshot,
+  getServerContextPresetSnapshot,
   getServerDisplaySettingsSnapshot,
   getServerTargetLanguageSnapshot,
   getTargetLanguageSnapshot,
+  saveContextPreset,
   saveDisplaySettings,
   saveTargetLanguage,
   subscribeStorage,
 } from "~/features/subtitles/storage";
-import type { AudioSourceType, DisplaySettings } from "~/features/subtitles/types";
+import {
+  type AudioSourceType,
+  type ContextPreset,
+  type DisplaySettings,
+  EMPTY_CONTEXT_PRESET,
+} from "~/features/subtitles/types";
 import { EphemeralTokenAuthProvider } from "~/features/translation/auth-provider";
 import {
   type ConnectionStatus,
   GeminiLiveClient,
+  type TranscriptionDelta,
   type TranslationClient,
 } from "~/features/translation/client";
-import { NoopSubtitleTransport, type SubtitleTransport } from "~/features/transport/transport";
+import { validateContextPreset } from "~/features/translation/context";
+import {
+  type SubtitleSyncState,
+  type SubtitleTransport,
+  createDefaultSubtitleTransport,
+} from "~/features/transport/transport";
 
 export interface UseTranslatorSessionOptions {
   canOperate: boolean;
@@ -59,6 +73,11 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     getTargetLanguageSnapshot,
     getServerTargetLanguageSnapshot,
   );
+  const contextPreset = useSyncExternalStore(
+    subscribeStorage,
+    getContextPresetSnapshot,
+    getServerContextPresetSnapshot,
+  );
 
   const [audioSource, setAudioSource] = useState<AudioSourceType>("mic");
   const [devices, setDevices] = useState<AudioInputDeviceOption[]>([]);
@@ -68,14 +87,17 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const [statusDetail, setStatusDetail] = useState<string | undefined>(undefined);
   const [inputLevel, setInputLevel] = useState(0);
   const [notice, setNotice] = useState<SessionNotice | null>(null);
+  const [appliedContextSnapshot, setAppliedContextSnapshot] = useState("");
   const [subtitleState, dispatchSubtitles] = useReducer(subtitleReducer, INITIAL_SUBTITLE_STATE);
+
+  const contextValidation = useMemo(() => validateContextPreset(contextPreset), [contextPreset]);
 
   const client = useMemo(
     () => options.translationClient ?? new GeminiLiveClient(new EphemeralTokenAuthProvider()),
     [options.translationClient],
   );
   const transport = useMemo(
-    () => options.subtitleTransport ?? new NoopSubtitleTransport(),
+    () => options.subtitleTransport ?? createDefaultSubtitleTransport(),
     [options.subtitleTransport],
   );
 
@@ -85,8 +107,22 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   selectedDeviceIdRef.current = selectedDeviceId;
   const targetLanguageRef = useRef<string>(targetLanguageCode);
   targetLanguageRef.current = targetLanguageCode;
-  const statusRef = useRef<ConnectionStatus>("idle");
-  statusRef.current = connectionStatus;
+
+  const isRunning =
+    connectionStatus === "connecting" ||
+    connectionStatus === "connected" ||
+    connectionStatus === "reconnecting";
+
+  const isContextApplied = isRunning && appliedContextSnapshot.length > 0;
+  const hasUnappliedContextChanges =
+    isRunning && contextValidation.systemInstruction !== appliedContextSnapshot;
+
+  const latestSyncState = useLatest<SubtitleSyncState>({
+    entries: subtitleState.entries,
+    settings: displaySettings,
+    targetLanguageCode,
+    isRunning,
+  });
 
   const resolveMediaDevices = useCallback((): MediaDevicesLike | null => {
     if (options.mediaDevices !== undefined) return options.mediaDevices;
@@ -108,6 +144,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       setInputLevel(0);
       setConnectionStatus("idle");
       setStatusDetail(undefined);
+      setAppliedContextSnapshot("");
       if (nextNotice !== undefined) {
         setNotice(nextNotice);
       }
@@ -151,6 +188,16 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
   useMountEffect(() => {
     void latestRefreshDevices.current();
+    const unsubTransport = transport.subscribe((message) => {
+      if (message.type === "sync-request") {
+        transport.publish({
+          type: "state-snapshot",
+          state: latestSyncState.current,
+        });
+      } else if (message.type === "display-settings") {
+        saveDisplaySettings(message.settings);
+      }
+    });
     const eventTarget =
       typeof navigator !== "undefined" && navigator.mediaDevices
         ? (navigator.mediaDevices as unknown as EventTarget)
@@ -160,10 +207,63 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     };
     eventTarget?.addEventListener?.("devicechange", onDeviceChange);
     return () => {
+      unsubTransport();
       eventTarget?.removeEventListener?.("devicechange", onDeviceChange);
       latestCleanup.current();
     };
   });
+
+  const subtitleSyncSignature = useMemo(() => {
+    const len = subtitleState.entries.length;
+    const last = subtitleState.entries[len - 1];
+    return `${len}:${last?.id ?? ""}:${last?.sourceText ?? ""}:${last?.translatedText ?? ""}:${last?.isFinal ?? ""}`;
+  }, [subtitleState.entries]);
+
+  useValueChange(subtitleSyncSignature, () => {
+    transport.publish({
+      type: "subtitle-sync",
+      entries: subtitleState.entries,
+    });
+  });
+
+  useValueChange(isRunning, () => {
+    transport.publish({
+      type: "session-state",
+      isRunning,
+    });
+  });
+
+  const buildClientCallbacks = useCallback(
+    () => ({
+      onStatusChange: (status: ConnectionStatus, detail?: string) => {
+        setConnectionStatus(status);
+        setStatusDetail(detail);
+      },
+      onTranscription: (delta: TranscriptionDelta) => {
+        dispatchSubtitles({
+          type: "delta",
+          delta,
+          targetLanguageCode: targetLanguageRef.current,
+        });
+      },
+      onError: (message: string) => {
+        const activePipeline = pipelineRef.current;
+        pipelineRef.current = null;
+        if (activePipeline) {
+          void activePipeline.stop();
+        }
+        setInputLevel(0);
+        setAppliedContextSnapshot("");
+        setNotice({
+          tone: "danger",
+          title: "Gemini Live API 接続エラー",
+          description: message,
+          canRetry: true,
+        });
+      },
+    }),
+    [],
+  );
 
   const micSupported = hydrated ? isMicrophoneCaptureSupported(resolveMediaDevices()) : true;
   const tabSupported = hydrated ? isTabAudioCaptureSupported(resolveMediaDevices()) : true;
@@ -174,6 +274,16 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         tone: "danger",
         title: "操作権限がありません",
         description: "翻訳セッションの開始には GDG チャプターのオーガナイザー権限が必要です。",
+        canRetry: false,
+      });
+      return;
+    }
+
+    if (contextValidation.isOverLimit) {
+      setNotice({
+        tone: "danger",
+        title: "事前コンテキストの文字数上限を超えています",
+        description: `背景・用語設定を ${contextValidation.maxChars.toLocaleString()} 文字以内に調整してから翻訳を開始してください。`,
         canRetry: false,
       });
       return;
@@ -247,40 +357,27 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       return;
     }
 
+    const systemInstruction = contextValidation.systemInstruction;
+    setAppliedContextSnapshot(systemInstruction);
+
     await client.start({
       targetLanguageCode,
       echoTargetLanguage,
-      callbacks: {
-        onStatusChange: (status, detail) => {
-          setConnectionStatus(status);
-          setStatusDetail(detail);
-        },
-        onTranscription: (delta) => {
-          dispatchSubtitles({
-            type: "delta",
-            delta,
-            targetLanguageCode: targetLanguageRef.current,
-          });
-        },
-        onError: (message) => {
-          const activePipeline = pipelineRef.current;
-          pipelineRef.current = null;
-          if (activePipeline) {
-            void activePipeline.stop();
-          }
-          setInputLevel(0);
-          setNotice({
-            tone: "danger",
-            title: "Gemini Live API 接続エラー",
-            description: message,
-            canRetry: true,
-          });
-        },
-      },
+      systemInstruction: systemInstruction || undefined,
+      customVocabulary:
+        contextValidation.customVocabulary.length > 0
+          ? contextValidation.customVocabulary
+          : undefined,
+      callbacks: buildClientCallbacks(),
     });
   }, [
     audioSource,
+    buildClientCallbacks,
     client,
+    contextValidation.customVocabulary,
+    contextValidation.isOverLimit,
+    contextValidation.maxChars,
+    contextValidation.systemInstruction,
     echoTargetLanguage,
     options.canOperate,
     options.workletUrl,
@@ -288,6 +385,37 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     resolveMediaDevices,
     selectedDeviceId,
     stopSessionInternal,
+    targetLanguageCode,
+  ]);
+
+  const reconnectWithContext = useCallback(async () => {
+    if (!options.canOperate || !isRunning || contextValidation.isOverLimit) {
+      return;
+    }
+    setNotice(null);
+    dispatchSubtitles({ type: "finalize-active" });
+    client.stop();
+    const systemInstruction = contextValidation.systemInstruction;
+    setAppliedContextSnapshot(systemInstruction);
+    await client.start({
+      targetLanguageCode,
+      echoTargetLanguage,
+      systemInstruction: systemInstruction || undefined,
+      customVocabulary:
+        contextValidation.customVocabulary.length > 0
+          ? contextValidation.customVocabulary
+          : undefined,
+      callbacks: buildClientCallbacks(),
+    });
+  }, [
+    buildClientCallbacks,
+    client,
+    contextValidation.customVocabulary,
+    contextValidation.isOverLimit,
+    contextValidation.systemInstruction,
+    echoTargetLanguage,
+    isRunning,
+    options.canOperate,
     targetLanguageCode,
   ]);
 
@@ -311,8 +439,26 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     [displaySettings, transport],
   );
 
-  const updateTargetLanguage = useCallback((code: string) => {
-    saveTargetLanguage(code);
+  const updateTargetLanguage = useCallback(
+    (code: string) => {
+      saveTargetLanguage(code);
+      transport.publish({ type: "target-language", targetLanguageCode: code });
+    },
+    [transport],
+  );
+
+  const updateContextPreset = useCallback(
+    (patch: Partial<ContextPreset>) => {
+      saveContextPreset({
+        ...contextPreset,
+        ...patch,
+      });
+    },
+    [contextPreset],
+  );
+
+  const clearContextPreset = useCallback(() => {
+    saveContextPreset(EMPTY_CONTEXT_PRESET);
   }, []);
 
   const clearSubtitles = useCallback(() => {
@@ -323,11 +469,6 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const dismissNotice = useCallback(() => {
     setNotice(null);
   }, []);
-
-  const isRunning =
-    connectionStatus === "connecting" ||
-    connectionStatus === "connected" ||
-    connectionStatus === "reconnecting";
 
   return {
     hydrated,
@@ -342,6 +483,13 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     setEchoTargetLanguage,
     displaySettings,
     updateDisplaySettings,
+    contextPreset,
+    contextValidation,
+    isContextApplied,
+    hasUnappliedContextChanges,
+    updateContextPreset,
+    clearContextPreset,
+    reconnectWithContext,
     connectionStatus,
     statusDetail,
     isRunning,

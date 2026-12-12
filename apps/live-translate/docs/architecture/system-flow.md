@@ -40,3 +40,8 @@ sequenceDiagram
 - **10 分接続境界への対応**: セッション開始時に `sessionResumption: {}` を有効化し、サーバーから受信した `SessionResumptionUpdate.newHandle` を保持します。`goAway` 受信時または再接続時にハンドルを引き継いで復帰します。
 - **コンテキスト肥大化・課金抑制**: `contextWindowCompression`（`triggerTokens: 25000`, `slidingWindow.targetTokens: 8000`）をトークンロック設定に含め、長時間の勉強会でもトークン累積を抑えます。
 - **異常切断時**: 指数バックオフで最大 3 回まで自動再接続（UI に `再接続中 (1/3)...` 表示）を行い、3 回失敗した場合はエラー種別に応じた日本語メッセージと手動再接続ボタンを表示します。
+
+## 3. P1 画面分離・コンテキスト反映フロー
+
+- **プロジェクター画面同期 (`/display`)**: コントローラー（`/`）と `/display` は `SubtitleTransport` インターフェース上の `BroadcastChannelTransport`（`gdg-live-translate:subtitles`）で接続されます。`/display` 開設時に `sync-request` を送信し、コントローラーが現在の字幕配列・表示設定・翻訳先言語・稼働状態を `state-snapshot` として返却します。文字サイズ変更は双方向に即時同期されます。
+- **事前コンテキスト反映と再接続**: `ContextDrawer` で入力された登壇タイトル・背景説明・専門用語メモは `localStorage` に保存され、`systemInstruction`（4,000 文字以内）および `customVocabulary`（最大 100 語）として `POST /api/auth/ephemeral-token` と Gemini `setup` メッセージに含まれます。セッション稼働中に編集した場合は音声入力パイプラインを維持したまま WebSocket セッションのみ再接続して反映します。

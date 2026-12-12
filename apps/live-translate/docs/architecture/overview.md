@@ -6,16 +6,17 @@ GDG Japan のイベント・勉強会・登壇・オンライン配信におい�
 
 ### 段階的開発スコープ
 
-- **P0（MVP / 本フェーズ実装範囲）**
-  - 複数マイクからの入力デバイス直接選択（`devicechange` 追従、入力レベルメーター表示）
+- **P0（MVP / 実装・検証済み）**
+  - 複数マイクからの入力デバイス直接選択（`devicechange` 追従、入力レベルメーター表示、未許可空 `deviceId` 防御）
   - ブラウザ他タブ音声キャプチャ（`getDisplayMedia` から音声のみ抽出、映像トラック即時破棄）
-  - `gemini-4-live-translate`（環境変数 `GEMINI_LIVE_TRANSLATE_MODEL` で変更可）を用いた低遅延リアルタイム字幕翻訳
-  - 原文・翻訳文の同時表示、日本語のみ／英語のみ表示切替、`echoTargetLanguage: false` 時の原文フォールバック
-  - 会場視認性調整（文字サイズ 16px〜72px、ダークテーマ標準／ライト切替、3種の表示レイアウト：上下ペア／2カラム／コンパクト直近3行、自動スクロール、直近 200 件保持）
+  - `gemini-4-live-translate`（環境変数 `GEMINI_LIVE_TRANSLATE_MODEL` で変更可）を用いた低遅延リアルタイム字幕翻訳（78 言語対応・検索可能な言語ピッカー）
+  - 原文・翻訳文の独立 2 ペイン同時表示（文末・文字数での連続発話自動分割）、翻訳先のみ／原文のみ表示切替、`echoTargetLanguage: false` 時の原文フォールバック
+  - 会場視認性調整（文字サイズ 16px〜72px、ダークテーマ標準／ライト切替、3種の表示レイアウト：上下分割／2カラム／直近3行、自動スクロール、直近 200 件保持）
   - `accounts.gdgs.jp` OIDC 認証・Organizer 権限認可・Ephemeral Token 発行 API
-- **P1（拡張フェーズ / 設計上の差し替え口のみ先行確保）**
-  - コントローラー（`/`）とプロジェクター向け表示画面（`/display`）の分離（`SubtitleTransport` 経由の `BroadcastChannelTransport` → Durable Objects `WebSocketTransport`）
-  - 登壇背景・専門用語集（最大 4,000 文字）をセッション開始時 `systemInstruction` および `customVocabulary` に反映する機能
+- **P1（拡張機能 / 実装済み）**
+  - コントローラー（`/`）とプロジェクター向け表示画面（`/display`）の分離（`SubtitleTransport` 経由の `BroadcastChannelTransport` によるリアルタイム双方向同期、ホバー時文字サイズ調整／フルスクリーン切替）
+  - 登壇タイトル・技術的背景・専門用語集（最大 4,000 文字）を事前入力し、`systemInstruction` および `customVocabulary`（最大 100 語）としてセッション開始時に反映・稼働中編集時の再接続適用フロー（`ContextDrawer`）
+  - 将来拡張: 同一 `SubtitleTransport` インターフェースによる Durable Objects `WebSocketTransport`（別端末 URL 閲覧）への差し替えが可能
 
 ## 2. 採用技術スタックと選定理由
 

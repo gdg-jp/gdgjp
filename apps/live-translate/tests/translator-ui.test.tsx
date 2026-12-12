@@ -1,5 +1,5 @@
 import { ThemeProvider } from "@gdgjp/design-system";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaDevicesLike } from "~/features/audio/capture";
@@ -7,6 +7,7 @@ import type {
   TranslationClient,
   TranslationClientStartOptions,
 } from "~/features/translation/client";
+import { ContextDrawer } from "~/features/translator/components/ContextDrawer";
 import { ControlHeader } from "~/features/translator/components/ControlHeader";
 import { DisplayControlBar } from "~/features/translator/components/DisplayControlBar";
 import { StatusBanner } from "~/features/translator/components/StatusBanner";
@@ -63,6 +64,7 @@ function Harness({
   mediaDevices: MediaDevicesLike;
   translationClient: TranslationClient;
 }) {
+  const [contextOpen, setContextOpen] = useState(false);
   const session = useTranslatorSession({
     canOperate,
     mediaDevices,
@@ -91,6 +93,9 @@ function Harness({
           inputLevel={session.inputLevel}
           micSupported={session.micSupported}
           tabSupported={session.tabSupported}
+          contextOverLimit={session.contextValidation.isOverLimit}
+          isContextApplied={session.isContextApplied}
+          hasUnappliedContextChanges={session.hasUnappliedContextChanges}
           onStart={() => {
             void session.startSession();
           }}
@@ -102,6 +107,10 @@ function Harness({
           onUpdateSettings={session.updateDisplaySettings}
           onClearSubtitles={session.clearSubtitles}
           hasSubtitles={session.subtitles.length > 0}
+          onOpenContextDrawer={() => setContextOpen(true)}
+          hasContextContent={session.contextValidation.hasContent}
+          contextOverLimit={session.contextValidation.isOverLimit}
+          hasUnappliedContextChanges={session.hasUnappliedContextChanges}
         />
         <StatusBanner
           canOperate={canOperate}
@@ -119,6 +128,20 @@ function Harness({
           settings={session.displaySettings}
           targetLanguageCode={session.targetLanguageCode}
           isRunning={session.isRunning}
+        />
+        <ContextDrawer
+          open={contextOpen}
+          onOpenChange={setContextOpen}
+          preset={session.contextPreset}
+          validation={session.contextValidation}
+          isRunning={session.isRunning}
+          isApplied={session.isContextApplied}
+          hasUnappliedChanges={session.hasUnappliedContextChanges}
+          onUpdatePreset={session.updateContextPreset}
+          onClearPreset={session.clearContextPreset}
+          onApplyAndReconnect={() => {
+            void session.reconnectWithContext();
+          }}
         />
       </div>
     </ThemeProvider>
@@ -289,6 +312,113 @@ describe("translator UI integration", () => {
 
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("マイク音声を取得できません");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("T-12, T-13 & T-14: enforces context limit, passes systemInstruction on start, and reconnects on edit", async () => {
+    const startCalls: TranslationClientStartOptions[] = [];
+    const mockClient: TranslationClient = {
+      start: vi.fn(async (options) => {
+        startCalls.push(options);
+        options.callbacks.onStatusChange("connected");
+      }),
+      sendAudioChunk: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const audioTrack = {
+      kind: "audio",
+      stop: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const mediaDevices: MediaDevicesLike = {
+      enumerateDevices: vi
+        .fn()
+        .mockResolvedValue([
+          { kind: "audioinput", deviceId: "mic-1", label: "Mic 1" },
+        ] as MediaDeviceInfo[]),
+      getUserMedia: vi
+        .fn()
+        .mockResolvedValue(new FakeMediaStream([audioTrack]) as unknown as MediaStream),
+      getDisplayMedia: vi.fn(),
+    };
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Harness mediaDevices={mediaDevices} translationClient={mockClient} />);
+    });
+
+    const openDrawerButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("背景・用語設定"),
+    );
+    await act(async () => {
+      openDrawerButton?.click();
+    });
+
+    const inputs = Array.from(document.body.querySelectorAll("input, textarea"));
+    const titleInput = inputs[0] as HTMLInputElement;
+    const topicArea = inputs[1] as HTMLTextAreaElement;
+    const glossaryArea = inputs[2] as HTMLTextAreaElement;
+
+    const setInputValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      setter?.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await act(async () => {
+      setInputValue(topicArea, "x".repeat(4005));
+    });
+
+    expect(document.body.textContent).toContain("文字数上限を超えています");
+    const startBtnDuringOverLimit = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を開始"),
+    );
+    expect(startBtnDuringOverLimit?.disabled).toBe(true);
+
+    await act(async () => {
+      setInputValue(titleInput, "Workers Deep Dive");
+      setInputValue(topicArea, "Edge runtime talk.");
+      setInputValue(glossaryArea, "Durable Objects = 状態付きエッジ");
+    });
+
+    const startBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を開始"),
+    );
+    expect(startBtn?.disabled).toBe(false);
+
+    await act(async () => {
+      startBtn?.click();
+    });
+
+    expect(startCalls).toHaveLength(1);
+    expect(startCalls[0]?.systemInstruction).toContain("Workers Deep Dive");
+    expect(startCalls[0]?.customVocabulary).toEqual(["Durable Objects"]);
+
+    await act(async () => {
+      setInputValue(titleInput, "Workers Deep Dive v2");
+    });
+
+    const reconnectBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("変更を適用して再接続"),
+    );
+    expect(reconnectBtn?.disabled).toBe(false);
+
+    await act(async () => {
+      reconnectBtn?.click();
+    });
+
+    expect(mockClient.stop).toHaveBeenCalled();
+    expect(startCalls).toHaveLength(2);
+    expect(startCalls[1]?.systemInstruction).toContain("Workers Deep Dive v2");
 
     await act(async () => {
       root.unmount();

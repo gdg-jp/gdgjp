@@ -3,9 +3,11 @@ import {
   isSupportedTargetLanguage,
 } from "~/features/translation/languages";
 import {
+  type ContextPreset,
   DEFAULT_DISPLAY_SETTINGS,
   type DisplayFilterMode,
   type DisplaySettings,
+  EMPTY_CONTEXT_PRESET,
   MAX_FONT_SIZE_PX,
   MIN_FONT_SIZE_PX,
   type SubtitleLayoutMode,
@@ -13,6 +15,7 @@ import {
 
 const DISPLAY_SETTINGS_KEY = "gdg-live-translate:display-settings";
 const TARGET_LANGUAGE_KEY = "gdg-live-translate:target-language";
+const CONTEXT_PRESET_KEY = "gdg-live-translate:context-preset";
 
 const VALID_FILTER_MODES = new Set<DisplayFilterMode>([
   "both",
@@ -27,6 +30,8 @@ const VALID_LAYOUT_MODES = new Set<SubtitleLayoutMode>(["stacked", "two-column",
 const listeners = new Set<() => void>();
 let cachedRawSettings: string | null | undefined;
 let cachedParsedSettings: DisplaySettings = DEFAULT_DISPLAY_SETTINGS;
+let cachedRawContextPreset: string | null | undefined;
+let cachedParsedContextPreset: ContextPreset = EMPTY_CONTEXT_PRESET;
 
 function emitStorageChange(): void {
   for (const listener of listeners) {
@@ -41,6 +46,7 @@ export function subscribeStorage(listener: () => void): () => void {
       if (
         event.key === DISPLAY_SETTINGS_KEY ||
         event.key === TARGET_LANGUAGE_KEY ||
+        event.key === CONTEXT_PRESET_KEY ||
         event.key === null
       ) {
         listener();
@@ -135,6 +141,73 @@ export function saveDisplaySettings(
   if (!target) return;
   try {
     target.setItem(DISPLAY_SETTINGS_KEY, serialized);
+  } catch {}
+  if (!storage) {
+    emitStorageChange();
+  }
+}
+
+function parseContextPresetRaw(raw: string | null): ContextPreset {
+  if (!raw) return EMPTY_CONTEXT_PRESET;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ContextPreset>;
+    return {
+      talkTitle: typeof parsed.talkTitle === "string" ? parsed.talkTitle : "",
+      topicSummary: typeof parsed.topicSummary === "string" ? parsed.topicSummary : "",
+      glossaryText: typeof parsed.glossaryText === "string" ? parsed.glossaryText : "",
+    };
+  } catch {
+    return EMPTY_CONTEXT_PRESET;
+  }
+}
+
+export function loadContextPreset(storage?: Pick<Storage, "getItem"> | null): ContextPreset {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return EMPTY_CONTEXT_PRESET;
+  try {
+    return parseContextPresetRaw(target.getItem(CONTEXT_PRESET_KEY));
+  } catch {
+    return EMPTY_CONTEXT_PRESET;
+  }
+}
+
+export function getContextPresetSnapshot(): ContextPreset {
+  if (typeof window === "undefined") return EMPTY_CONTEXT_PRESET;
+  try {
+    const raw = window.localStorage.getItem(CONTEXT_PRESET_KEY);
+    if (raw === cachedRawContextPreset) {
+      return cachedParsedContextPreset;
+    }
+    cachedRawContextPreset = raw;
+    cachedParsedContextPreset = parseContextPresetRaw(raw);
+    return cachedParsedContextPreset;
+  } catch {
+    return EMPTY_CONTEXT_PRESET;
+  }
+}
+
+export function getServerContextPresetSnapshot(): ContextPreset {
+  return EMPTY_CONTEXT_PRESET;
+}
+
+export function saveContextPreset(
+  preset: ContextPreset,
+  storage?: Pick<Storage, "setItem"> | null,
+): void {
+  const normalized: ContextPreset = {
+    talkTitle: preset.talkTitle,
+    topicSummary: preset.topicSummary,
+    glossaryText: preset.glossaryText,
+  };
+  const serialized = JSON.stringify(normalized);
+  if (!storage) {
+    cachedRawContextPreset = serialized;
+    cachedParsedContextPreset = normalized;
+  }
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return;
+  try {
+    target.setItem(CONTEXT_PRESET_KEY, serialized);
   } catch {}
   if (!storage) {
     emitStorageChange();

@@ -8,11 +8,11 @@
 | --- | --- |
 | Relying-party sessions, sign-in redirects, chapter claims, organizer authorization (`canOperateTranslator`), and API guards | `app/features/auth/` |
 | Browser audio capture (microphone `exact` deviceId, tab audio `getDisplayMedia` with immediate video track disposal), AudioWorklet bridge, and 16 kHz PCM conversion | `app/features/audio/` |
-| Gemini Live API (`v1beta`) protocol messages, `SessionAuthProvider` (`EphemeralTokenAuthProvider` / `LocalApiKeyAuthProvider`), `GeminiLiveClient` with `sessionResumption` and exponential backoff reconnect, and server-side Ephemeral Token issuance (`issueEphemeralToken`) | `app/features/translation/` |
-| Subtitle state reducer (200-entry cap, streaming interim updates, `echoTargetLanguage: false` fallback), display modes (`both` / `ja-only` / `en-only`), layouts (`stacked` / `two-column` / `compact`), and `localStorage` persistence | `app/features/subtitles/` |
-| `SubtitleTransport` interface for P1 screen separation (`NoopSubtitleTransport` in P0; extensible to `BroadcastChannelTransport` and Durable Object `WebSocketTransport` in P1) | `app/features/transport/` |
-| Operator UI session orchestration hook (`useTranslatorSession`) and `@gdgjp/design-system` UI components | `app/features/translator/` |
-| Route modules owning loaders, actions, metadata, and screen composition | `app/routes/` (`home.tsx`, `signin.tsx`, `no-chapter.tsx`, `api.auth.$.ts`, `auth.signout.ts`, `dev.login.ts`, `api.auth.ephemeral-token.ts`) |
+| Gemini Live API (`v1beta`) protocol messages, `SessionAuthProvider` (`EphemeralTokenAuthProvider` / `LocalApiKeyAuthProvider`), `GeminiLiveClient` with `sessionResumption` and exponential backoff reconnect, pre-session context/glossary builder (`validateContextPreset`), and server-side Ephemeral Token issuance (`issueEphemeralToken`) | `app/features/translation/` |
+| Subtitle state reducer (200-entry cap, continuous auto-segmentation, `echoTargetLanguage: false` fallback), display modes (`both` / `target-only` / `source-only`), dual-pane layouts (`stacked` / `two-column` / `compact`), and `localStorage` persistence | `app/features/subtitles/` |
+| `SubtitleTransport` interface (`BroadcastChannelTransport` for `/display` sync and `NoopSubtitleTransport` fallback; extensible to Durable Object `WebSocketTransport`) | `app/features/transport/` |
+| Operator UI session orchestration hook (`useTranslatorSession`) and `@gdgjp/design-system` UI components (`ControlHeader`, `LanguageCombobox`, `DisplayControlBar`, `ContextDrawer`, `SubtitleStream`) | `app/features/translator/` |
+| Route modules owning loaders, actions, metadata, and screen composition | `app/routes/` (`home.tsx`, `display.tsx`, `signin.tsx`, `no-chapter.tsx`, `api.auth.$.ts`, `auth.signout.ts`, `dev.login.ts`, `api.auth.ephemeral-token.ts`) |
 | Route registration | `app/routes.ts` |
 | AudioWorklet processor script served from static assets | `public/audio-processor.worklet.js` |
 | Cloudflare Worker entrypoint (`fetch`) | `workers/app.ts` |

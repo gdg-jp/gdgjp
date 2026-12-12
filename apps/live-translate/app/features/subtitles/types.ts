@@ -21,9 +21,16 @@ export interface DisplaySettings {
 }
 
 export interface ContextPreset {
+  talkTitle: string;
   topicSummary: string;
   glossaryText: string;
 }
+
+export const EMPTY_CONTEXT_PRESET: ContextPreset = {
+  talkTitle: "",
+  topicSummary: "",
+  glossaryText: "",
+};
 
 export const MAX_SUBTITLE_ENTRIES = 200;
 export const MIN_FONT_SIZE_PX = 16;

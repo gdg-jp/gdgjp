@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   IconButton,
   Icons,
@@ -26,6 +27,11 @@ export interface DisplayControlBarProps {
   onUpdateSettings: (patch: Partial<DisplaySettings>) => void;
   onClearSubtitles: () => void;
   hasSubtitles: boolean;
+  onOpenContextDrawer?: () => void;
+  onOpenDisplayWindow?: () => void;
+  hasContextContent?: boolean;
+  contextOverLimit?: boolean;
+  hasUnappliedContextChanges?: boolean;
 }
 
 const FONT_STEP_PX = 4;
@@ -52,6 +58,11 @@ export function DisplayControlBar({
   onUpdateSettings,
   onClearSubtitles,
   hasSubtitles,
+  onOpenContextDrawer,
+  onOpenDisplayWindow,
+  hasContextContent = false,
+  contextOverLimit = false,
+  hasUnappliedContextChanges = false,
 }: DisplayControlBarProps) {
   const targetLabel = getLanguageLabel(targetLanguageCode);
   const activeFilterMode = normalizeFilterMode(settings.filterMode, targetLanguageCode);
@@ -175,6 +186,37 @@ export function DisplayControlBar({
             <Icons name="Trash2" size={16} aria-hidden="true" />
             履歴をクリア
           </Button>
+
+          {onOpenContextDrawer && (
+            <Button
+              variant="outline"
+              size="md"
+              className="lt-touch-target"
+              onClick={onOpenContextDrawer}
+            >
+              <Icons name="FileText" size={16} aria-hidden="true" />
+              背景・用語設定
+              {contextOverLimit ? (
+                <Badge tone="danger">超過</Badge>
+              ) : hasUnappliedContextChanges ? (
+                <Badge tone="warning">未適用</Badge>
+              ) : hasContextContent ? (
+                <Badge tone="info">設定済</Badge>
+              ) : null}
+            </Button>
+          )}
+
+          {onOpenDisplayWindow && (
+            <Button
+              variant="outline"
+              size="md"
+              className="lt-touch-target"
+              onClick={onOpenDisplayWindow}
+            >
+              <Icons name="ExternalLink" size={16} aria-hidden="true" />
+              プロジェクター画面
+            </Button>
+          )}
         </Inline>
       </div>
     </section>

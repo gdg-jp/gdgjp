@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { requireOperatorPageAccess } from "~/features/auth/access.server";
 import { resolveLiveTranslateModel } from "~/features/translation/ephemeral-token.server";
+import { ContextDrawer } from "~/features/translator/components/ContextDrawer";
 import { ControlHeader } from "~/features/translator/components/ControlHeader";
 import { DisplayControlBar } from "~/features/translator/components/DisplayControlBar";
 import { StatusBanner } from "~/features/translator/components/StatusBanner";
@@ -27,9 +29,16 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 export default function HomePage({ loaderData }: Route.ComponentProps) {
+  const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const session = useTranslatorSession({
     canOperate: loaderData.canOperate,
   });
+
+  const handleOpenDisplayWindow = () => {
+    if (typeof window !== "undefined") {
+      window.open("/display", "_blank");
+    }
+  };
 
   return (
     <div className="lt-shell">
@@ -52,6 +61,9 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         inputLevel={session.inputLevel}
         micSupported={session.micSupported}
         tabSupported={session.tabSupported}
+        contextOverLimit={session.contextValidation.isOverLimit}
+        isContextApplied={session.isContextApplied}
+        hasUnappliedContextChanges={session.hasUnappliedContextChanges}
         onStart={() => {
           void session.startSession();
         }}
@@ -64,6 +76,11 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         onUpdateSettings={session.updateDisplaySettings}
         onClearSubtitles={session.clearSubtitles}
         hasSubtitles={session.subtitles.length > 0}
+        onOpenContextDrawer={() => setContextDrawerOpen(true)}
+        onOpenDisplayWindow={handleOpenDisplayWindow}
+        hasContextContent={session.contextValidation.hasContent}
+        contextOverLimit={session.contextValidation.isOverLimit}
+        hasUnappliedContextChanges={session.hasUnappliedContextChanges}
       />
 
       <StatusBanner
@@ -83,6 +100,21 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         settings={session.displaySettings}
         targetLanguageCode={session.targetLanguageCode}
         isRunning={session.isRunning}
+      />
+
+      <ContextDrawer
+        open={contextDrawerOpen}
+        onOpenChange={setContextDrawerOpen}
+        preset={session.contextPreset}
+        validation={session.contextValidation}
+        isRunning={session.isRunning}
+        isApplied={session.isContextApplied}
+        hasUnappliedChanges={session.hasUnappliedContextChanges}
+        onUpdatePreset={session.updateContextPreset}
+        onClearPreset={session.clearContextPreset}
+        onApplyAndReconnect={() => {
+          void session.reconnectWithContext();
+        }}
       />
     </div>
   );
