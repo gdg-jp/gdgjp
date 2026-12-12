@@ -24,6 +24,7 @@ jobs:
       deployments: read
     outputs:
       targets: ${{ steps.select.outputs.targets }}
+      fork_slot: ${{ steps.select.outputs.fork_slot }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +72,20 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      - uses: actions/checkout@v4
+        if: needs.select.outputs.fork_slot != ''
+        with:
+          sparse-checkout: scripts/staging
+      - name: Explain why a fork PR was not deployed
+        if: needs.select.outputs.fork_slot != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SLOT: ${{ needs.select.outputs.fork_slot }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          node scripts/staging/comment.mjs fork > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
       - env:
           GH_TOKEN: ${{ github.token }}
           LABEL: ${{ github.event.label.name }}

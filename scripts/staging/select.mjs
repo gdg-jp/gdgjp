@@ -40,6 +40,12 @@ export function selectTargets({
   return [];
 }
 
+export function forkRejection({ event, action, label, headRepo, repo }) {
+  if (event !== "pull_request" || action !== "labeled") return "";
+  const slot = slotFromLabel(label);
+  return slot && headRepo && headRepo !== repo ? slot : "";
+}
+
 function currentDeployments(repo) {
   const current = {};
   for (const slot of SLOTS) {
@@ -62,7 +68,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const event = process.env.EVENT;
   const action = process.env.ACTION;
   const needsCurrent = !(event === "pull_request" && action === "labeled");
-  const targets = selectTargets({
+  const input = {
     event,
     action,
     label: process.env.LABEL,
@@ -71,7 +77,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     headRepo: process.env.HEAD_REPO,
     repo,
     mainSha: process.env.MAIN_SHA,
+  };
+  const targets = selectTargets({
+    ...input,
     current: needsCurrent ? currentDeployments(repo) : {},
   });
   process.stdout.write(`targets=${JSON.stringify(targets)}\n`);
+  process.stdout.write(`fork_slot=${forkRejection(input)}\n`);
 }
