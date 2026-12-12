@@ -179,7 +179,6 @@ describe("room creation and closure API handlers", () => {
               mode: "bidirectional",
               languageA: "ja",
               languageB: "en",
-              autoPauseOppositeDirection: true,
               inputRouting: "split",
               inputToA: { source: "mic", deviceId: "secret-mic-device" },
               inputToB: { source: "tab", deviceId: "secret-tab-device" },

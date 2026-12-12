@@ -544,7 +544,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     });
   });
 
-  const configSyncSignature = `${bidirectional.mode}:${bidirectional.languageA}:${bidirectional.languageB}:${bidirectional.autoPauseOppositeDirection}:${audienceDisplay.projectorView}:${audienceDisplay.attendeeDefaultView}:${audienceDisplay.speakerDefaultView}`;
+  const configSyncSignature = `${bidirectional.mode}:${bidirectional.languageA}:${bidirectional.languageB}:${audienceDisplay.projectorView}:${audienceDisplay.attendeeDefaultView}:${audienceDisplay.speakerDefaultView}`;
   useValueChange(configSyncSignature, () => {
     publishToAllTransports({
       type: "translation-config",
@@ -634,9 +634,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       await dualManager.start({
         languageA: bidirectionalRef.current.languageA,
         languageB: bidirectionalRef.current.languageB,
-        autoPauseOppositeDirection: isSplit
-          ? false
-          : bidirectionalRef.current.autoPauseOppositeDirection,
+        routing: isSplit ? "split" : "shared",
         systemInstruction: systemInstruction || undefined,
         customVocabulary,
         callbacks: buildDualCallbacks(),
@@ -816,7 +814,6 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
             dualManager.sendAudioStreamEndTo("toB");
           } else if (isDual) {
             dualManager.sendAudioStreamEnd();
-            dualManager.onSilence(gate.getRecentChunks());
           } else {
             primaryClient.sendAudioStreamEnd?.();
           }

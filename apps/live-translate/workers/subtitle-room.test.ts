@@ -250,7 +250,6 @@ describe("SubtitleRoom Durable Object", () => {
         mode: "bidirectional",
         languageA: "ja",
         languageB: "en",
-        autoPauseOppositeDirection: true,
         inputRouting: "split",
         inputToA: { source: "mic", deviceId: "private-mic-a" },
         inputToB: { source: "tab", deviceId: "private-tab-b" },

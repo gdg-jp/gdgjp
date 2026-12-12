@@ -11,7 +11,7 @@ export interface DualDirectionTranscriptionEvent {
 export interface DualDirectionStartOptions {
   languageA: string;
   languageB: string;
-  autoPauseOppositeDirection: boolean;
+  routing: "shared" | "split";
   systemInstruction?: string;
   customVocabulary?: string[];
   callbacks: {
@@ -22,18 +22,52 @@ export interface DualDirectionStartOptions {
   };
 }
 
-const FLIP_DETECTION_SOURCE_CHARS = 12;
+const RECENT_SOURCE_CHARS = 160;
+const RECENT_TRANSLATION_CHARS = 40;
+const MAX_PENDING_SOURCES = 40;
+const ECHO_MIN_CHARS = 12;
+const CJK_LANGUAGE_PATTERN = /^(ja|zh|ko)(-|$)/;
+const CJK_TEXT_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 type Direction = "toA" | "toB";
 
 interface DirectionTurn {
-  hasTranslation: boolean;
-  sourceWithoutTranslation: number;
-  pendingSource: string;
+  recentSource: string;
+  recentTranslation: string;
+  pendingSources: string[];
 }
 
 function createTurn(): DirectionTurn {
-  return { hasTranslation: false, sourceWithoutTranslation: 0, pendingSource: "" };
+  return { recentSource: "", recentTranslation: "", pendingSources: [] };
+}
+
+function normalizeForEcho(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function keepTail(text: string, limit: number): string {
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+export function isEchoOfSource(
+  recentTranslation: string,
+  translatedText: string,
+  recentSources: string[],
+): boolean {
+  const delta = normalizeForEcho(translatedText);
+  if (delta.length === 0) return false;
+  const joined = normalizeForEcho(recentTranslation + translatedText);
+  const probe = joined.slice(-Math.max(ECHO_MIN_CHARS, delta.length));
+  if (probe.length < ECHO_MIN_CHARS) return false;
+  return recentSources.some((source) => normalizeForEcho(source).includes(probe));
+}
+
+export function sourceMatchesLanguage(text: string, languageCode: string): boolean {
+  const hasCjk = CJK_TEXT_PATTERN.test(text);
+  if (CJK_LANGUAGE_PATTERN.test(languageCode)) {
+    return hasCjk || normalizeForEcho(text).length < 3;
+  }
+  return !hasCjk;
 }
 
 export class DualDirectionTranslationManager {
@@ -108,17 +142,9 @@ export class DualDirectionTranslationManager {
 
   sendAudioChunk(base64Pcm: string): number {
     if (this.stopped || !this.options) return 0;
-    if (!this.options.autoPauseOppositeDirection || this.activeDirection === "both") {
-      this.clientToA.sendAudioChunk(base64Pcm);
-      this.clientToB.sendAudioChunk(base64Pcm);
-      return 2;
-    }
-    if (this.activeDirection === "toA") {
-      this.clientToA.sendAudioChunk(base64Pcm);
-    } else {
-      this.clientToB.sendAudioChunk(base64Pcm);
-    }
-    return 1;
+    this.clientToA.sendAudioChunk(base64Pcm);
+    this.clientToB.sendAudioChunk(base64Pcm);
+    return 2;
   }
 
   sendAudioStreamEnd(): void {
@@ -146,11 +172,6 @@ export class DualDirectionTranslationManager {
     }
   }
 
-  onSilence(recentPreRollChunks?: string[]): void {
-    if (this.stopped) return;
-    this.unlockOppositeDirection(recentPreRollChunks);
-  }
-
   stop(): void {
     this.stopped = true;
     this.clientToA.stop();
@@ -168,18 +189,6 @@ export class DualDirectionTranslationManager {
     this.options?.callbacks.onActiveDirectionChange(next);
   }
 
-  private unlockOppositeDirection(recentPreRollChunks?: string[]): void {
-    if (this.activeDirection === "both") return;
-    const pausedClient = this.activeDirection === "toA" ? this.clientToB : this.clientToA;
-    this.setActiveDirection("both");
-    this.resetTurns();
-    if (recentPreRollChunks && recentPreRollChunks.length > 0) {
-      for (const chunk of recentPreRollChunks) {
-        pausedClient.sendAudioChunk(chunk);
-      }
-    }
-  }
-
   private resetTurns(): void {
     this.turns = { toA: createTurn(), toB: createTurn() };
   }
@@ -188,11 +197,6 @@ export class DualDirectionTranslationManager {
     const options = this.options;
     if (this.stopped || !options) return;
 
-    const opposite: Direction = direction === "toA" ? "toB" : "toA";
-    const turn = this.turns[direction];
-    const hasTranslatedText = Boolean(
-      delta.translatedText && delta.translatedText.trim().length > 0,
-    );
     const emit = (forwarded: TranscriptionDelta) => {
       options.callbacks.onTranscription({
         delta: forwarded,
@@ -201,44 +205,53 @@ export class DualDirectionTranslationManager {
       });
     };
 
-    if (hasTranslatedText) {
-      const bufferedSource = turn.pendingSource;
-      turn.hasTranslation = true;
-      turn.sourceWithoutTranslation = 0;
-      turn.pendingSource = "";
-      this.turns[opposite].pendingSource = "";
-      if (this.activeDirection !== direction) {
-        this.setActiveDirection(direction);
-        if (options.autoPauseOppositeDirection) {
-          (opposite === "toA" ? this.clientToA : this.clientToB).sendAudioStreamEnd?.();
-        }
-      }
-      const sourceText = `${bufferedSource}${delta.sourceText ?? ""}`;
-      emit({ ...delta, sourceText: sourceText.length > 0 ? sourceText : undefined });
-    } else if (turn.hasTranslation) {
-      if (this.activeDirection === direction) {
-        emit(delta);
-      }
-    } else if (delta.sourceText) {
-      turn.pendingSource += delta.sourceText;
-      turn.sourceWithoutTranslation += delta.sourceText.trim().length;
-    } else if (delta.interimSourceText) {
-      turn.sourceWithoutTranslation = Math.max(
-        turn.sourceWithoutTranslation,
-        delta.interimSourceText.trim().length,
+    if (options.routing === "split") {
+      emit(delta);
+      return;
+    }
+
+    const opposite: Direction = direction === "toA" ? "toB" : "toA";
+    const turn = this.turns[direction];
+    const sourceLanguageCode = direction === "toA" ? options.languageB : options.languageA;
+    if (delta.sourceText) {
+      turn.recentSource = keepTail(turn.recentSource + delta.sourceText, RECENT_SOURCE_CHARS);
+      turn.pendingSources = [...turn.pendingSources, delta.sourceText].slice(-MAX_PENDING_SOURCES);
+    }
+
+    const translatedText = delta.translatedText?.trim() ? delta.translatedText : undefined;
+    const isEcho =
+      translatedText !== undefined &&
+      isEchoOfSource(turn.recentTranslation, translatedText, [
+        turn.recentSource,
+        this.turns[opposite].recentSource,
+      ]);
+    if (translatedText !== undefined) {
+      turn.recentTranslation = keepTail(
+        turn.recentTranslation + translatedText,
+        RECENT_TRANSLATION_CHARS,
       );
     }
 
-    if (
-      this.activeDirection === direction &&
-      !turn.hasTranslation &&
-      turn.sourceWithoutTranslation >= FLIP_DETECTION_SOURCE_CHARS
-    ) {
-      this.setActiveDirection("both");
+    const takeSource = () => {
+      const sourceText = turn.pendingSources
+        .filter((item) => sourceMatchesLanguage(item, sourceLanguageCode))
+        .join("");
+      turn.pendingSources = [];
+      return sourceText.length > 0 ? sourceText : undefined;
+    };
+
+    if (translatedText !== undefined && !isEcho) {
+      if (this.activeDirection !== direction) {
+        this.setActiveDirection(direction);
+      }
+      this.turns[opposite].pendingSources = [];
+      emit({ sourceText: takeSource(), translatedText, isFinal: delta.isFinal });
+    } else if (delta.isFinal && this.activeDirection === direction) {
+      emit({ sourceText: takeSource(), isFinal: true });
     }
 
     if (delta.isFinal) {
-      this.turns[direction] = createTurn();
+      turn.pendingSources = [];
       if (this.activeDirection === direction) {
         this.setActiveDirection("both");
       }

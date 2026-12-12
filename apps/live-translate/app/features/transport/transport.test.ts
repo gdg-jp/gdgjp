@@ -148,7 +148,6 @@ describe("BroadcastChannelTransport", () => {
       mode: "bidirectional" as const,
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
       inputRouting: "split" as const,
       inputToA: { source: "mic" as const, deviceId: "hardware-mic-secret-a" },
       inputToB: { source: "tab" as const, deviceId: "hardware-mic-secret-b" },
@@ -159,7 +158,6 @@ describe("BroadcastChannelTransport", () => {
       mode: "bidirectional",
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
     });
     expect("inputRouting" in sanitizedConfig).toBe(false);
     expect("inputToA" in sanitizedConfig).toBe(false);
@@ -177,7 +175,6 @@ describe("BroadcastChannelTransport", () => {
       mode: "bidirectional",
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
     });
     expect(JSON.stringify(sanitizedState)).not.toContain("hardware-mic-secret");
   });

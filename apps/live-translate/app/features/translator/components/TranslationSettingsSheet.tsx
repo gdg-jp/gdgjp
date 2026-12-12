@@ -617,7 +617,7 @@ export function TranslationSettingsSheet({
                     </ToggleGroup>
                   </FormField>
 
-                  {isSplitBidirectional ? (
+                  {isSplitBidirectional && (
                     <div className="space-y-3 rounded-md border border-border p-3">
                       {[
                         {
@@ -714,25 +714,6 @@ export function TranslationSettingsSheet({
                           開始時に1つ目のタブを選択し、直後にヘッダーの接続ボタンから2つ目のタブを選択してください。
                         </Alert>
                       )}
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <label htmlFor="lt-auto-pause-opposite" className="text-sm font-medium">
-                          発話中の逆方向セッションを自動休止
-                        </label>
-                        <p className="text-xs text-muted">
-                          一方の言語の翻訳が確定・継続している間は反対方向への音声送信を抑え、余韻後や言語切り替わり時に即座に復帰します。
-                        </p>
-                      </div>
-                      <Switch
-                        id="lt-auto-pause-opposite"
-                        checked={bidirectional.autoPauseOppositeDirection}
-                        onCheckedChange={(checked) =>
-                          onUpdateBidirectionalSettings({ autoPauseOppositeDirection: checked })
-                        }
-                        aria-label="発話中の逆方向セッションを自動休止"
-                      />
                     </div>
                   )}
                 </div>

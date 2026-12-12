@@ -57,7 +57,6 @@ export interface BidirectionalSettings {
   mode: TranslationMode;
   languageA: string;
   languageB: string;
-  autoPauseOppositeDirection: boolean;
   inputRouting?: BidirectionalInputRouting;
   inputToA?: DirectionAudioSourceConfig;
   inputToB?: DirectionAudioSourceConfig;
@@ -107,7 +106,6 @@ export const DEFAULT_BIDIRECTIONAL_SETTINGS: BidirectionalSettings = {
   mode: "bidirectional",
   languageA: "ja",
   languageB: "en",
-  autoPauseOppositeDirection: true,
   inputRouting: "shared",
   inputToA: { source: "mic", deviceId: "" },
   inputToB: { source: "mic", deviceId: "" },

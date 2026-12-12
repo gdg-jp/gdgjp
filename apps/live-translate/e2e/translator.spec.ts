@@ -750,7 +750,6 @@ test("renders public /watch/:roomId remote viewer via WebSocket and meets WCAG 2
             mode: "one-way",
             languageA: "ja",
             languageB: "en",
-            autoPauseOppositeDirection: true,
           },
           audienceDisplay: {
             projectorView: "sync",
@@ -998,7 +997,6 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
         mode: "bidirectional",
         languageA: "ja",
         languageB: "en",
-        autoPauseOppositeDirection: true,
       },
       audienceDisplay: {
         projectorView: "sync",

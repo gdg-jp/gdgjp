@@ -80,8 +80,7 @@ function isBidirectionalSettings(value: unknown): value is BidirectionalSettings
   return (
     (value.mode === "one-way" || value.mode === "bidirectional") &&
     typeof value.languageA === "string" &&
-    typeof value.languageB === "string" &&
-    typeof value.autoPauseOppositeDirection === "boolean"
+    typeof value.languageB === "string"
   );
 }
 
@@ -241,7 +240,6 @@ export function sanitizeBidirectionalForShare(
     mode: bidirectional.mode,
     languageA: bidirectional.languageA,
     languageB: bidirectional.languageB,
-    autoPauseOppositeDirection: bidirectional.autoPauseOppositeDirection,
   };
 }
 

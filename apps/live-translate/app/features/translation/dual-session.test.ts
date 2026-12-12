@@ -47,7 +47,7 @@ function createFakeClient() {
 }
 
 describe("DualDirectionTranslationManager", () => {
-  it("starts both direction sessions with echoTargetLanguage=false and pauses opposite side when active translation arrives", async () => {
+  it("sends shared audio to both sessions and shows only the session that really translated", async () => {
     const clientToA = createFakeClient();
     const clientToB = createFakeClient();
     const manager = new DualDirectionTranslationManager(clientToA, clientToB);
@@ -57,7 +57,7 @@ describe("DualDirectionTranslationManager", () => {
     await manager.start({
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
+      routing: "shared",
       callbacks: {
         onStatusChange: vi.fn(),
         onTranscription: (event) => events.push(event),
@@ -73,85 +73,239 @@ describe("DualDirectionTranslationManager", () => {
       expect.objectContaining({ targetLanguageCode: "en", echoTargetLanguage: false }),
     );
 
-    manager.sendAudioChunk("c1");
-    expect(clientToA.sendAudioChunk).toHaveBeenCalledWith("c1");
-    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("c1");
-
+    expect(manager.sendAudioChunk("c1")).toBe(2);
+    clientToB.triggerTranscription({
+      sourceText: "Hello everyone",
+      translatedText: "Hello everyone",
+      isFinal: false,
+    });
     clientToA.triggerTranscription({
       sourceText: "Hello everyone",
       translatedText: "皆さんこんにちは",
       isFinal: false,
     });
+    expect(manager.sendAudioChunk("c2")).toBe(2);
+    expect(clientToA.sendAudioChunk).toHaveBeenCalledWith("c2");
+    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("c2");
+
     expect(directions).toEqual(["toA"]);
-    expect(clientToB.sendAudioStreamEnd).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
+      delta: { sourceText: "Hello everyone", translatedText: "皆さんこんにちは" },
       sourceLanguageCode: "en",
       targetLanguageCode: "ja",
     });
 
-    manager.sendAudioChunk("c2");
-    expect(clientToA.sendAudioChunk).toHaveBeenCalledTimes(2);
-    expect(clientToB.sendAudioChunk).toHaveBeenCalledTimes(1);
-
-    manager.onSilence(["pre-1", "pre-2"]);
+    clientToA.triggerTranscription({ isFinal: true });
     expect(manager.getActiveDirection()).toBe("both");
-    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("pre-1");
-    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("pre-2");
-
-    manager.sendAudioChunk("c3");
-    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("c3");
   });
 
-  it("re-arms both directions on turnComplete or mid-turn source without translation", async () => {
+  it("drops a phrase echoed back by the session for the language being spoken", async () => {
     const clientToA = createFakeClient();
     const clientToB = createFakeClient();
     const manager = new DualDirectionTranslationManager(clientToA, clientToB);
+    let state: SubtitleState = { entries: [], activeId: null, sequence: 0 };
 
     await manager.start({
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
+      routing: "shared",
       callbacks: {
         onStatusChange: vi.fn(),
-        onTranscription: vi.fn(),
+        onTranscription: (event) => {
+          state = subtitleReducer(state, {
+            type: "delta",
+            delta: event.delta,
+            sourceLanguageCode: event.sourceLanguageCode,
+            targetLanguageCode: event.targetLanguageCode,
+          });
+        },
         onActiveDirectionChange: vi.fn(),
         onError: vi.fn(),
       },
     });
 
-    clientToA.triggerTranscription({
-      sourceText: "Good morning",
-      translatedText: "おはようございます",
-      isFinal: true,
-    });
-    expect(manager.getActiveDirection()).toBe("both");
+    clientToB.triggerTranscription({ sourceText: "皆さんこんにちは。", isFinal: false });
+    clientToA.triggerTranscription({ sourceText: "皆さんこんにちは。", isFinal: false });
+    clientToB.triggerTranscription({ translatedText: "Hello everyone.", isFinal: false });
 
-    clientToB.triggerTranscription({
-      sourceText: "質問があります",
-      translatedText: "I have a question",
+    clientToB.triggerTranscription({ sourceText: " Thank you for coming.", isFinal: false });
+    clientToA.triggerTranscription({ sourceText: " Thank you for coming.", isFinal: false });
+    clientToB.triggerTranscription({ translatedText: " Thank you for coming.", isFinal: false });
+    clientToA.triggerTranscription({
+      translatedText: "お越しいただきありがとうございます。",
       isFinal: false,
     });
-    expect(manager.getActiveDirection()).toBe("toB");
 
-    clientToB.triggerTranscription({
-      sourceText: "",
-      translatedText: "",
-      isFinal: true,
-    });
-    expect(manager.getActiveDirection()).toBe("both");
+    clientToA.triggerTranscription({ isFinal: true });
+    clientToB.triggerTranscription({ isFinal: true });
 
-    clientToA.triggerTranscription({
-      sourceText: "Thank you",
-      translatedText: "ありがとうございます",
-      isFinal: false,
+    expect(state.entries).toHaveLength(2);
+    expect(resolveBidirectionalTexts(state.entries[0], "ja", "en")).toEqual({
+      textA: "皆さんこんにちは。",
+      textB: "Hello everyone.",
     });
-    expect(manager.getActiveDirection()).toBe("toA");
+    expect(resolveBidirectionalTexts(state.entries[1], "ja", "en")).toEqual({
+      textA: "お越しいただきありがとうございます。",
+      textB: "Thank you for coming.",
+    });
+  });
 
-    clientToA.triggerTranscription({
-      interimSourceText: "次のご質問をお受けします",
-      isFinal: true,
+  it("replays a recorded Q&A exchange into one entry per speaker turn", async () => {
+    const clientToA = createFakeClient();
+    const clientToB = createFakeClient();
+    const manager = new DualDirectionTranslationManager(clientToA, clientToB);
+    let state: SubtitleState = { entries: [], activeId: null, sequence: 0 };
+
+    await manager.start({
+      languageA: "ja",
+      languageB: "en",
+      routing: "shared",
+      callbacks: {
+        onStatusChange: vi.fn(),
+        onTranscription: (event) => {
+          state = subtitleReducer(state, {
+            type: "delta",
+            delta: event.delta,
+            sourceLanguageCode: event.sourceLanguageCode,
+            targetLanguageCode: event.targetLanguageCode,
+          });
+        },
+        onActiveDirectionChange: vi.fn(),
+        onError: vi.fn(),
+      },
     });
-    expect(manager.getActiveDirection()).toBe("both");
+
+    const toA = (delta: { sourceText?: string; translatedText?: string }) =>
+      clientToA.triggerTranscription({ ...delta, isFinal: false });
+    const toB = (delta: { sourceText?: string; translatedText?: string }) =>
+      clientToB.triggerTranscription({ ...delta, isFinal: false });
+    const both = (sourceText: string) => {
+      toA({ sourceText });
+      toB({ sourceText });
+    };
+
+    both("Thank you for");
+    toA({ translatedText: "お越しいただき" });
+    both(" coming. Do you have any");
+    toA({ translatedText: "ありがとうございます。" });
+    both(" questions?");
+    toA({ translatedText: "何か質問はありますか?" });
+
+    both("はい。");
+    toB({ translatedText: "Yes." });
+    both(" Gemini の");
+    both("料金 に つい て");
+    toB({ translatedText: " Regarding" });
+    both("質問 が あり ます 。");
+    toB({ translatedText: " Gemini's pricing," });
+    toB({ translatedText: " I have" });
+    toB({ translatedText: " a question." });
+
+    both(" Good");
+    toA({ translatedText: "いい" });
+    both(" question. The");
+    toA({ translatedText: "質問ですね。" });
+    both(" free tier is enough for this event.");
+    toA({ translatedText: "無料プランで、このイベントは十分です。" });
+
+    expect(state.entries.map((entry) => resolveBidirectionalTexts(entry, "ja", "en"))).toEqual([
+      {
+        textA: "お越しいただきありがとうございます。何か質問はありますか?",
+        textB: "Thank you for coming. Do you have any questions?",
+      },
+      {
+        textA: "はい。 Gemini の料金について質問があります。",
+        textB: "Yes. Regarding Gemini's pricing, I have a question.",
+      },
+      {
+        textA: "いい質問ですね。無料プランで、このイベントは十分です。",
+        textB: "Good question. The free tier is enough for this event.",
+      },
+    ]);
+  });
+
+  it("keeps each pane in its own language when speech runs on without pauses", async () => {
+    const clientToA = createFakeClient();
+    const clientToB = createFakeClient();
+    const manager = new DualDirectionTranslationManager(clientToA, clientToB);
+    let state: SubtitleState = { entries: [], activeId: null, sequence: 0 };
+
+    await manager.start({
+      languageA: "ja",
+      languageB: "en",
+      routing: "shared",
+      callbacks: {
+        onStatusChange: vi.fn(),
+        onTranscription: (event) => {
+          state = subtitleReducer(state, {
+            type: "delta",
+            delta: event.delta,
+            sourceLanguageCode: event.sourceLanguageCode,
+            targetLanguageCode: event.targetLanguageCode,
+          });
+        },
+        onActiveDirectionChange: vi.fn(),
+        onError: vi.fn(),
+      },
+    });
+
+    const toA = (translatedText: string) =>
+      clientToA.triggerTranscription({ translatedText, isFinal: false });
+    const toB = (translatedText: string) =>
+      clientToB.triggerTranscription({ translatedText, isFinal: false });
+    const both = (sourceText: string) => {
+      clientToA.triggerTranscription({ sourceText, isFinal: false });
+      clientToB.triggerTranscription({ sourceText, isFinal: false });
+    };
+
+    both("Thank you for coming. Do");
+    toA("お越しいただき");
+    both(" you have any questions?");
+    toA("ありがとうございます。");
+    both("はい 。");
+    toA("何か質問");
+    both(" Gemini の");
+    both("料金 に つい て 質問 が");
+    toB(" Yes.");
+    toB(" I have a question");
+    both("あり ます 。");
+    toB(" about Gemini's");
+    both(" Good question.");
+    toA("いい質問");
+    toB(" pricing.");
+    both(" The free tier is");
+    toA("ですね。");
+    toB(" Good question.");
+    both(" enough for this");
+    toB(" The free");
+    toA("無料プラン");
+    both(" event.");
+    toB(" tier is enough");
+    toA("で、このイベント");
+    toB(" for this event.");
+    toA("には十分です。");
+
+    const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+    for (const entry of state.entries) {
+      const { textA, textB } = resolveBidirectionalTexts(entry, "ja", "en");
+      expect(cjk.test(textB)).toBe(false);
+      if (entry.sourceLanguageCode === "ja") {
+        expect(textA).not.toMatch(/Good question|Thank you/);
+      }
+    }
+    const english = state.entries
+      .filter((entry) => entry.targetLanguageCode === "en")
+      .map((entry) => entry.translatedText)
+      .join("");
+    expect(english.trim()).toBe("Yes. I have a question about Gemini's pricing.");
+    const japanese = state.entries
+      .filter((entry) => entry.targetLanguageCode === "ja")
+      .map((entry) => entry.translatedText)
+      .join("");
+    expect(japanese).toBe(
+      "お越しいただきありがとうございます。何か質問いい質問ですね。無料プランで、このイベントには十分です。",
+    );
   });
 
   it("stays connected if only one side errors and reports error only when both fail", async () => {
@@ -164,7 +318,7 @@ describe("DualDirectionTranslationManager", () => {
     await manager.start({
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
+      routing: "shared",
       callbacks: {
         onStatusChange,
         onTranscription: vi.fn(),
@@ -190,7 +344,7 @@ describe("DualDirectionTranslationManager", () => {
     await manager.start({
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: false,
+      routing: "split",
       callbacks: {
         onStatusChange: vi.fn(),
         onTranscription: vi.fn(),
@@ -223,7 +377,7 @@ describe("DualDirectionTranslationManager", () => {
     await manager.start({
       languageA: "ja",
       languageB: "en",
-      autoPauseOppositeDirection: true,
+      routing: "shared",
       callbacks: {
         onStatusChange: vi.fn(),
         onTranscription: (event) => {

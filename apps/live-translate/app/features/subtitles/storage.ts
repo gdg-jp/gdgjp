@@ -311,10 +311,6 @@ function parseBidirectionalSettingsRaw(raw: string | null): BidirectionalSetting
       mode: parsed.mode === "bidirectional" ? "bidirectional" : "one-way",
       languageA,
       languageB,
-      autoPauseOppositeDirection:
-        typeof parsed.autoPauseOppositeDirection === "boolean"
-          ? parsed.autoPauseOppositeDirection
-          : DEFAULT_BIDIRECTIONAL_SETTINGS.autoPauseOppositeDirection,
       inputRouting: normalizeInputRouting(parsed.inputRouting),
       inputToA: normalizeDirectionAudioConfig(parsed.inputToA),
       inputToB: normalizeDirectionAudioConfig(parsed.inputToB),
@@ -370,7 +366,6 @@ export function saveBidirectionalSettings(
     mode: settings.mode === "bidirectional" ? "bidirectional" : "one-way",
     languageA,
     languageB,
-    autoPauseOppositeDirection: Boolean(settings.autoPauseOppositeDirection),
     inputRouting: normalizeInputRouting(settings.inputRouting),
     inputToA: normalizeDirectionAudioConfig(settings.inputToA),
     inputToB: normalizeDirectionAudioConfig(settings.inputToB),

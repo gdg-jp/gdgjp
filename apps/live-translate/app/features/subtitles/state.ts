@@ -146,8 +146,8 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
     }
     const nextSequence = state.sequence + 1;
     const id = `sub-${nextSequence}`;
-    const nextSource = delta.sourceText ?? delta.interimSourceText ?? "";
-    const nextTranslated = delta.translatedText ?? "";
+    const nextSource = removeCjkSpacing(delta.sourceText ?? delta.interimSourceText ?? "");
+    const nextTranslated = removeCjkSpacing(delta.translatedText ?? "");
     const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
     const newEntry: SubtitleEntry = {
       id,
@@ -171,8 +171,8 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
     }
     const nextSequence = state.sequence + 1;
     const id = `sub-${nextSequence}`;
-    const nextSource = delta.sourceText ?? delta.interimSourceText ?? "";
-    const nextTranslated = delta.translatedText ?? "";
+    const nextSource = removeCjkSpacing(delta.sourceText ?? delta.interimSourceText ?? "");
+    const nextTranslated = removeCjkSpacing(delta.translatedText ?? "");
     const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
     const newEntry: SubtitleEntry = {
       id,
@@ -196,7 +196,7 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
     const nextSource = delta.sourceText
       ? mergeText(entry.sourceText, delta.sourceText)
       : delta.interimSourceText
-        ? delta.interimSourceText
+        ? removeCjkSpacing(delta.interimSourceText)
         : entry.sourceText;
     const nextTranslated = mergeText(entry.translatedText, delta.translatedText);
     const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
