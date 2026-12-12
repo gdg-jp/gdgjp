@@ -8,6 +8,7 @@ import {
   ToggleGroupItem,
 } from "@gdgjp/design-system";
 import { useEventListener, useMountEffect } from "@gdgjp/gdg-lib/react";
+import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { clampFontSizePx } from "~/features/subtitles/storage";
@@ -25,6 +26,7 @@ import {
   type SubtitleEntry,
   type SubtitleLayoutMode,
   type ViewerRolePreset,
+  isSubtitleLayoutMode,
 } from "~/features/subtitles/types";
 import type { ConnectionStatus } from "~/features/translation/client";
 import { DEFAULT_TARGET_LANGUAGE, getLanguageLabel } from "~/features/translation/languages";
@@ -110,7 +112,7 @@ function getViewerStatusBadge(
 
 export default function WatchRoomPage() {
   const { roomId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const rawMode = searchParams.get("mode");
   const viewerRole =
     rawMode === "projector" ? "projector" : rawMode === "speaker" ? "speaker" : "attendee";
@@ -131,8 +133,15 @@ export default function WatchRoomPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [localFilterMode, setLocalFilterMode] = useState<DisplayFilterMode | null>(null);
-  const [localLayoutMode, setLocalLayoutMode] = useState<SubtitleLayoutMode | null>(null);
-  const [localFontSizePx, setLocalFontSizePx] = useState<number | null>(null);
+  const [localLayoutMode, setLocalLayoutMode] = useState<SubtitleLayoutMode | null>(() => {
+    const raw = searchParams.get("layout");
+    return isSubtitleLayoutMode(raw) ? raw : null;
+  });
+  const [localFontSizePx, setLocalFontSizePx] = useState<number | null>(() => {
+    const raw = Number(searchParams.get("size"));
+    return Number.isFinite(raw) && raw > 0 ? clampFontSizePx(raw) : null;
+  });
+  const [attendeeUrl, setAttendeeUrl] = useState("");
 
   const shellRef = useRef<HTMLDivElement | null>(null);
 
@@ -143,6 +152,7 @@ export default function WatchRoomPage() {
       return;
     }
 
+    setAttendeeUrl(`${window.location.origin}/watch/${encodeURIComponent(roomId)}?mode=attendee`);
     const wsUrl = buildRoomWebSocketUrl(window.location.origin, roomId, "viewer");
     const viewer = new WebSocketRoomViewer(wsUrl, {
       onStatusChange: (status) => {
@@ -297,7 +307,18 @@ export default function WatchRoomPage() {
   }, [effectiveSettings.filterMode, isBidirectional]);
 
   const adjustFontSize = (delta: number) => {
-    setLocalFontSizePx((current) => clampFontSizePx((current ?? hostSettings.fontSizePx) + delta));
+    const next = clampFontSizePx((localFontSizePx ?? hostSettings.fontSizePx) + delta);
+    setLocalFontSizePx(next);
+    if (viewerRole === "projector") {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          params.set("size", String(next));
+          return params;
+        },
+        { replace: true, preventScrollReset: true },
+      );
+    }
   };
 
   if (viewerRole === "projector") {
@@ -341,15 +362,37 @@ export default function WatchRoomPage() {
           </IconButton>
         </div>
 
-        <SubtitleStream
-          entries={entries}
-          settings={effectiveSettings}
-          targetLanguageCode={targetLanguageCode}
-          isRunning={isRunning}
-          isPaused={connectionStatus === "paused"}
-          bidirectional={bidirectional}
-          projectorMode
-        />
+        {entries.length === 0 && attendeeUrl ? (
+          <section className="lt-projector-waiting" aria-label="開始前の案内">
+            <div className="lt-projector-waiting-qr">
+              <QRCodeSVG
+                value={attendeeUrl}
+                size={320}
+                marginSize={2}
+                title="参加者用ページの QR コード"
+              />
+            </div>
+            <div className="space-y-3">
+              <p className="lt-projector-waiting-title">まもなく字幕が始まります</p>
+              <p className="lt-projector-waiting-text">
+                QR コードを読み取ると、お手元のスマートフォンでも字幕を読めます。
+              </p>
+              <p className="lt-projector-waiting-text" lang="en">
+                Scan the QR code to read live captions on your phone.
+              </p>
+            </div>
+          </section>
+        ) : (
+          <SubtitleStream
+            entries={entries}
+            settings={effectiveSettings}
+            targetLanguageCode={targetLanguageCode}
+            isRunning={isRunning}
+            isPaused={connectionStatus === "paused"}
+            bidirectional={bidirectional}
+            projectorMode
+          />
+        )}
       </div>
     );
   }

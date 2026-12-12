@@ -480,7 +480,7 @@ describe("translator UI integration", () => {
     const inputs = Array.from(document.body.querySelectorAll("input, textarea"));
     const titleInput = inputs[0] as HTMLInputElement;
     const topicArea = inputs[1] as HTMLTextAreaElement;
-    const glossaryArea = inputs[2] as HTMLTextAreaElement;
+    const termInput = inputs[2] as HTMLInputElement;
 
     const setInputValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
       const proto =
@@ -505,8 +505,12 @@ describe("translator UI integration", () => {
     await act(async () => {
       setInputValue(titleInput, "Workers Deep Dive");
       setInputValue(topicArea, "Edge runtime talk.");
-      setInputValue(glossaryArea, "Durable Objects = 状態付きエッジ");
+      setInputValue(termInput, "Durable Objects");
     });
+    await act(async () => {
+      termInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("Durable Objects");
 
     const startBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("翻訳を開始"),
@@ -526,7 +530,7 @@ describe("translator UI integration", () => {
     });
 
     const reconnectBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("変更を適用して再接続"),
+      btn.textContent?.includes("変更を反映"),
     );
     expect(reconnectBtn?.disabled).toBe(false);
 

@@ -13,6 +13,10 @@ export type DisplayFilterMode =
 
 export type SubtitleLayoutMode = "stacked" | "two-column" | "compact";
 
+export function isSubtitleLayoutMode(value: unknown): value is SubtitleLayoutMode {
+  return value === "stacked" || value === "two-column" || value === "compact";
+}
+
 export type ScreenViewPreset = "sync" | "both" | "lang-a" | "lang-b";
 
 export type ViewerRolePreset = "both" | "lang-a" | "lang-b";

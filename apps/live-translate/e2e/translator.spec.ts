@@ -530,7 +530,7 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
   await signInAsOrganizer(page);
 
   await page.getByRole("button", { name: /用語・概要/ }).click();
-  const topicBox = page.getByLabel("技術的背景・トピック説明");
+  const topicBox = page.getByLabel("話の内容");
   await topicBox.fill("x".repeat(4005));
   await expect(page.getByText("文字数上限を超えています")).toBeVisible();
   await page.getByRole("button", { name: "閉じる" }).last().click();
@@ -538,9 +538,12 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
   await expect(page.getByRole("button", { name: "翻訳を開始" })).toBeDisabled();
 
   await page.getByRole("button", { name: /用語・概要/ }).click();
-  await page.getByLabel("登壇タイトル").fill("Edge AI Keynote");
-  await page.getByLabel("技術的背景・トピック説明").fill("Realtime subtitle streaming talk.");
-  await page.getByLabel("専門用語・固有名詞メモ").fill("Cloudflare Workers = エッジ基盤");
+  await page.getByLabel("タイトル", { exact: true }).fill("Edge AI Keynote");
+  await page.getByLabel("話の内容").fill("Realtime subtitle streaming talk.");
+  await page.getByLabel("元の言葉").fill("Cloudflare Workers");
+  await page.getByLabel("訳", { exact: true }).fill("エッジ基盤");
+  await page.getByLabel("訳", { exact: true }).press("Enter");
+  await expect(page.getByRole("list", { name: "訳し方の指定一覧" })).toContainText("エッジ基盤");
   await page.getByRole("button", { name: "閉じる" }).last().click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
@@ -554,8 +557,8 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
   expect(JSON.stringify(setupMessages[0]?.systemInstruction)).toContain("Edge AI Keynote");
 
   await page.getByRole("button", { name: /用語・概要/ }).click();
-  await page.getByLabel("登壇タイトル").fill("Edge AI Keynote Updated");
-  const applyBtn = page.getByRole("button", { name: "変更を適用して再接続" });
+  await page.getByLabel("タイトル", { exact: true }).fill("Edge AI Keynote Updated");
+  const applyBtn = page.getByRole("button", { name: "変更を反映" });
   await expect(applyBtn).toBeEnabled();
   await applyBtn.click();
 
@@ -941,10 +944,8 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
   await expect(page.getByRole("menu")).toHaveCount(0);
 
   await page.getByRole("button", { name: /用語・概要/ }).click();
-  await page.getByLabel("登壇タイトル").fill("Building Edge AI Apps with Gemini");
-  await page
-    .getByLabel("技術的背景・トピック説明")
-    .fill("Cloudflare Workers + Gemini Live Translate session.");
+  await page.getByLabel("タイトル", { exact: true }).fill("Building Edge AI Apps with Gemini");
+  await page.getByLabel("話の内容").fill("Cloudflare Workers + Gemini Live Translate session.");
   await captureShot(page, "context-drawer");
   await page.getByRole("button", { name: "閉じる" }).last().click();
 
