@@ -92,6 +92,82 @@ const SinglePaneRow = memo(function SinglePaneRow({
   );
 });
 
+interface AlignedCell {
+  text: string;
+  roleKind: "source" | "target";
+  lang?: string;
+}
+
+interface AlignedRow {
+  entry: SubtitleEntry;
+  cells: [AlignedCell, AlignedCell];
+}
+
+const AlignedEntryRow = memo(function AlignedEntryRow({ row }: { row: AlignedRow }) {
+  const stateClass = row.entry.isFinal ? "lt-aligned-row" : "lt-aligned-row lt-subtitle-interim";
+
+  return (
+    <article
+      className={stateClass}
+      data-subtitle-id={row.entry.id}
+      data-final={row.entry.isFinal ? "true" : "false"}
+    >
+      {row.cells.map((cell, index) => (
+        <div
+          key={index === 0 ? "a" : "b"}
+          className="lt-aligned-cell"
+          data-column={index === 0 ? "a" : "b"}
+          lang={cell.lang}
+        >
+          {cell.text.length > 0 && (
+            <p
+              className={cell.roleKind === "source" ? "lt-subtitle-source" : "lt-subtitle-target"}
+              data-role={cell.roleKind === "source" ? "source-text" : "target-text"}
+            >
+              {cell.text}
+            </p>
+          )}
+        </div>
+      ))}
+    </article>
+  );
+});
+
+function buildAlignedRows(
+  entries: SubtitleEntry[],
+  pair: BidirectionalLanguagePair | undefined,
+): AlignedRow[] {
+  return entries
+    .map((entry): AlignedRow => {
+      if (pair) {
+        const { textA, textB } = resolveBidirectionalTexts(entry, pair.languageA, pair.languageB);
+        return {
+          entry,
+          cells: [
+            {
+              text: textA,
+              roleKind: entry.targetLanguageCode === pair.languageA ? "target" : "source",
+              lang: pair.languageA,
+            },
+            {
+              text: textB,
+              roleKind: entry.targetLanguageCode === pair.languageB ? "target" : "source",
+              lang: pair.languageB,
+            },
+          ],
+        };
+      }
+      return {
+        entry,
+        cells: [
+          { text: entry.sourceText.trim(), roleKind: "source", lang: entry.sourceLanguageCode },
+          { text: entry.translatedText.trim(), roleKind: "target", lang: entry.targetLanguageCode },
+        ],
+      };
+    })
+    .filter((row) => row.cells.some((cell) => cell.text.length > 0));
+}
+
 interface PaneItem {
   entry: SubtitleEntry;
   text: string;
@@ -165,6 +241,7 @@ export function SubtitleStream({
   const sourceScrollRef = useRef<HTMLDivElement | null>(null);
   const targetScrollRef = useRef<HTMLDivElement | null>(null);
   const singleScrollRef = useRef<HTMLDivElement | null>(null);
+  const alignedScrollRef = useRef<HTMLDivElement | null>(null);
 
   const isBidirectional = bidirectional?.mode === "bidirectional";
   const bidirectionalPair = useMemo<BidirectionalLanguagePair | undefined>(
@@ -176,6 +253,7 @@ export function SubtitleStream({
   );
 
   const isDualPane = settings.filterMode === "both";
+  const isAligned = isDualPane && settings.layoutMode === "two-column";
   const targetLabel = getLanguageLabel(targetLanguageCode);
   const langALabel = bidirectionalPair
     ? getLanguageLabel(bidirectionalPair.languageA)
@@ -197,6 +275,11 @@ export function SubtitleStream({
       : buildOneWayPaneItems(entries, "target");
     return settings.layoutMode === "compact" ? mapped.slice(-3) : mapped;
   }, [bidirectionalPair, entries, settings.layoutMode]);
+
+  const alignedRows = useMemo(
+    () => (isAligned ? buildAlignedRows(entries, bidirectionalPair) : []),
+    [bidirectionalPair, entries, isAligned],
+  );
 
   const singleEntries = useMemo(() => {
     if (isDualPane) return [];
@@ -223,6 +306,17 @@ export function SubtitleStream({
   const sourceScrollSignature = `${settings.layoutMode}:${settings.filterMode}:${topPaneItems.length}:${topPaneItems[topPaneItems.length - 1]?.text ?? ""}`;
   const targetScrollSignature = `${settings.layoutMode}:${settings.filterMode}:${bottomPaneItems.length}:${bottomPaneItems[bottomPaneItems.length - 1]?.text ?? ""}`;
   const singleScrollSignature = `${settings.layoutMode}:${settings.filterMode}:${singleEntries.length}:${singleEntries[singleEntries.length - 1]?.sourceText ?? ""}:${singleEntries[singleEntries.length - 1]?.translatedText ?? ""}`;
+
+  const lastAlignedRow = alignedRows[alignedRows.length - 1];
+  const alignedScrollSignature = `${settings.layoutMode}:${settings.filterMode}:${alignedRows.length}:${lastAlignedRow?.cells[0].text ?? ""}:${lastAlignedRow?.cells[1].text ?? ""}`;
+
+  useValueChange(alignedScrollSignature, () => {
+    if (!settings.autoScroll) return;
+    const container = alignedScrollRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  });
 
   useValueChange(sourceScrollSignature, () => {
     if (!settings.autoScroll) return;
@@ -253,11 +347,9 @@ export function SubtitleStream({
   } as CSSProperties;
 
   const baseContainerClassName =
-    !isDualPane || entries.length === 0
+    !isDualPane || isAligned || entries.length === 0
       ? "lt-subtitle-panes lt-subtitle-panes--single"
-      : settings.layoutMode === "two-column"
-        ? "lt-subtitle-panes lt-subtitle-panes--two-column"
-        : "lt-subtitle-panes lt-subtitle-panes--stacked";
+      : "lt-subtitle-panes lt-subtitle-panes--stacked";
 
   const containerClassName = projectorMode
     ? `${baseContainerClassName} lt-subtitle-panes--projector`
@@ -305,6 +397,24 @@ export function SubtitleStream({
                           : "下で音声と言語を選んで「翻訳を開始」を押すと、ここに字幕が出ます。"
                   }
                 />
+              </div>
+            </section>
+          ) : isAligned ? (
+            <section className="lt-subtitle-pane" aria-label="対訳字幕">
+              <div className="lt-pane-header lt-aligned-header">
+                <span>{isBidirectional ? langALabel : "原文（自動検出）"}</span>
+                <span>{isBidirectional ? langBLabel : `翻訳（${targetLabel}）`}</span>
+              </div>
+              <div
+                ref={alignedScrollRef}
+                className="lt-pane-scroll"
+                data-testid="aligned-subtitle-pane"
+              >
+                <div className="lt-aligned-list">
+                  {alignedRows.map((row) => (
+                    <AlignedEntryRow key={row.entry.id} row={row} />
+                  ))}
+                </div>
               </div>
             </section>
           ) : isDualPane ? (

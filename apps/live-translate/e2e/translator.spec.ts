@@ -410,14 +410,18 @@ test("account menu has opaque background, supports searchable 78 languages, and 
 
   await page.getByRole("button", { name: "翻訳を開始" }).click();
 
-  const sourcePane = page.getByTestId("source-subtitle-pane");
-  const targetPane = page.getByTestId("target-subtitle-pane");
-  await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
-  await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
+  const alignedRow = page
+    .getByTestId("aligned-subtitle-pane")
+    .locator("article")
+    .filter({ hasText: /sentence number 12/ });
+  await expect(alignedRow.locator('[data-column="a"]')).toContainText(/sentence number 12/);
+  await expect(alignedRow.locator('[data-column="b"]')).toContainText(/パート12番目/);
 
   await openDisplayMenu(page);
-  await page.getByRole("radio", { name: "2カラム" }).click();
+  await page.getByRole("radio", { name: "上下分割" }).click();
   await page.keyboard.press("Escape");
+  const sourcePane = page.getByTestId("source-subtitle-pane");
+  const targetPane = page.getByTestId("target-subtitle-pane");
   await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
   await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
 });

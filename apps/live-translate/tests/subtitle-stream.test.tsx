@@ -56,7 +56,7 @@ describe("SubtitleStream bidirectional panes", () => {
       root.render(
         <SubtitleStream
           entries={entries}
-          settings={DEFAULT_DISPLAY_SETTINGS}
+          settings={{ ...DEFAULT_DISPLAY_SETTINGS, layoutMode: "stacked" }}
           targetLanguageCode="ja"
           isRunning
           bidirectional={DEFAULT_BIDIRECTIONAL_SETTINGS}
@@ -75,6 +75,46 @@ describe("SubtitleStream bidirectional panes", () => {
       { role: "source-text", text: "Hello everyone, welcome." },
       { role: "target-text", text: "I have a question." },
     ]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("lines up each utterance with its translation on one row in the two-column layout", async () => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <SubtitleStream
+          entries={entries}
+          settings={{ ...DEFAULT_DISPLAY_SETTINGS, layoutMode: "two-column" }}
+          targetLanguageCode="ja"
+          isRunning
+          bidirectional={DEFAULT_BIDIRECTIONAL_SETTINGS}
+        />,
+      );
+    });
+
+    const pane = container.querySelector('[data-testid="aligned-subtitle-pane"]');
+    const rows = Array.from(pane?.querySelectorAll("article") ?? []).map((row) =>
+      Array.from(row.querySelectorAll(".lt-aligned-cell")).map((cell) => ({
+        column: cell.getAttribute("data-column"),
+        lang: cell.getAttribute("lang"),
+        role: cell.querySelector("p")?.getAttribute("data-role"),
+        text: cell.textContent,
+      })),
+    );
+    expect(rows).toEqual([
+      [
+        { column: "a", lang: "ja", role: "target-text", text: "皆さんこんにちは、ようこそ。" },
+        { column: "b", lang: "en", role: "source-text", text: "Hello everyone, welcome." },
+      ],
+      [
+        { column: "a", lang: "ja", role: "source-text", text: "質問があります" },
+        { column: "b", lang: "en", role: "target-text", text: "I have a question." },
+      ],
+    ]);
+    expect(container.querySelectorAll("section.lt-subtitle-pane")).toHaveLength(1);
 
     await act(async () => {
       root.unmount();
