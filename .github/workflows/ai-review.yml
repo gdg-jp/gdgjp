@@ -19,6 +19,7 @@ permissions: {}
 env:
   NODE_VERSION: "22"
   CODEX_VERSION: "0.171.0"
+  CLAUDE_CODE_VERSION: "2.1.337"
 
 jobs:
   dispatch:
@@ -61,6 +62,7 @@ jobs:
       contents: read
     outputs:
       numbers: ${{ steps.plan.outputs.numbers }}
+      provider: ${{ steps.plan.outputs.provider }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +79,11 @@ jobs:
           GDG_CHAN_APP_ID: ${{ vars.GDG_CHAN_APP_ID }}
           GDG_CHAN_PRIVATE_KEY: ${{ secrets.GDG_CHAN_PRIVATE_KEY }}
           AI_REVIEW_SIGNING_KEY: ${{ secrets.AI_REVIEW_SIGNING_KEY }}
+          # The CODE_REVIEW_AI_MODEL and CODE_REVIEW_AI_EFFORT variables pick the reviewer:
+          # gpt-* runs Codex, claude-* Claude Code, gemini-* Antigravity, or prefix codex:, claude:, antigravity:.
+          CODE_REVIEW_AI_MODEL: ${{ vars.CODE_REVIEW_AI_MODEL }}
+          CODE_REVIEW_AI_EFFORT: ${{ vars.CODE_REVIEW_AI_EFFORT }}
+          CLAUDE_SIGNED_IN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: node .github/scripts/codex-review.mjs plan
 
   agent:
@@ -101,11 +108,26 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Install Codex
+        if: needs.plan.outputs.provider == 'codex'
         run: npm install --global "@openai/codex@${CODEX_VERSION}"
-      - name: Allow the Codex sandbox to create user namespaces
+      - name: Install Claude Code
+        if: needs.plan.outputs.provider == 'claude'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap socat
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Install Antigravity CLI
+        if: needs.plan.outputs.provider == 'antigravity'
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --skip-aliases --skip-path
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/agy" --version
+          "$HOME/.local/bin/agy" --version
+      - name: Allow the agent sandbox to create user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Restore Codex login
         id: restore
+        if: needs.plan.outputs.provider == 'codex'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
@@ -113,25 +135,37 @@ jobs:
         run: |
           echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
           node .github/scripts/codex-auth.mjs restore "$RUNNER_TEMP/codex-home"
+      - name: Restore Antigravity login
+        id: agy-restore
+        if: needs.plan.outputs.provider == 'antigravity'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: |
+          echo "ANTIGRAVITY_HOME=$RUNNER_TEMP/agy-home" >> "$GITHUB_ENV"
+          node .github/scripts/antigravity-auth.mjs restore "$RUNNER_TEMP/agy-home"
       - name: Restore review sessions
         id: sessions
+        if: needs.plan.outputs.provider == 'codex'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           echo "CODEX_SESSIONS_DIR=$RUNNER_TEMP/codex-sessions" >> "$GITHUB_ENV"
           node .github/scripts/ai-review-sessions.mjs restore "$RUNNER_TEMP/codex-sessions"
       - name: Check that the sandbox hides the Codex login
+        if: needs.plan.outputs.provider == 'codex'
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node .github/scripts/codex-review.mjs sandbox-check
-      - name: Run Codex agent
+      - name: Run the review agent
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GDG_CHAN_APP_ID: ${{ vars.GDG_CHAN_APP_ID }}
           GDG_CHAN_PRIVATE_KEY: ${{ secrets.GDG_CHAN_PRIVATE_KEY }}
           AI_REVIEW_SIGNING_KEY: ${{ secrets.AI_REVIEW_SIGNING_KEY }}
-          CODEX_MODEL: gpt-6.2-astra
-          CODEX_EFFORT: medium
+          CODE_REVIEW_AI_MODEL: ${{ vars.CODE_REVIEW_AI_MODEL }}
+          CODE_REVIEW_AI_EFFORT: ${{ vars.CODE_REVIEW_AI_EFFORT }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           NUMBERS: ${{ needs.plan.outputs.numbers }}
         run: node .github/scripts/codex-review.mjs agent "$NUMBERS"
       - name: Store review sessions
@@ -167,3 +201,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/codex-auth.mjs prune
+      - name: Prepare refreshed Antigravity login
+        id: agy-save
+        if: always() && steps.agy-restore.outcome == 'success'
+        env:
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: node .github/scripts/antigravity-auth.mjs save "$ANTIGRAVITY_HOME" "$RUNNER_TEMP/agy-auth-upload"
+      - name: Store refreshed Antigravity login
+        if: always() && steps.agy-save.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-auth
+          path: ${{ runner.temp }}/agy-auth-upload/antigravity-auth.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Delete older Antigravity logins
+        if: always() && steps.agy-save.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/antigravity-auth.mjs prune
