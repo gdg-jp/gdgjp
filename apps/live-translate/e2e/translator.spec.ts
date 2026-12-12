@@ -129,6 +129,13 @@ async function signInAsOrganizer(page: Page) {
   await expect(page.getByRole("heading", { name: "GDG Live Translate", level: 1 })).toBeVisible();
 }
 
+async function openDisplayMenu(page: Page) {
+  const trigger = page.getByRole("button", { name: "表示", exact: true });
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") {
+    await trigger.click();
+  }
+}
+
 test("T-01 & T-05: selects 2nd mic, streams subtitles, and switches display modes without losing entries", async ({
   page,
 }) => {
@@ -190,6 +197,7 @@ test("T-01 & T-05: selects 2nd mic, streams subtitles, and switches display mode
     },
   });
 
+  await openDisplayMenu(page);
   await page.getByRole("radio", { name: "日本語のみ" }).click();
   await expect(subtitleContainer.getByText("DevFest へようこそ")).toBeVisible();
   await expect(subtitleContainer.getByText("Welcome to DevFest")).toHaveCount(0);
@@ -238,6 +246,7 @@ test("T-08: updates --subtitle-font-size across 16px..72px and restores after re
   await signInAsOrganizer(page);
 
   const container = page.getByTestId("subtitle-container");
+  await openDisplayMenu(page);
   const thumb = page.getByRole("slider", { name: "文字サイズ" });
   await thumb.focus();
   await page.keyboard.press("End");
@@ -248,6 +257,7 @@ test("T-08: updates --subtitle-font-size across 16px..72px and restores after re
   expect(fontSizeAfterEnd).toBe("72px");
 
   await page.reload();
+  await openDisplayMenu(page);
   await expect(page.getByText("72px")).toBeVisible();
   const fontSizeAfterReload = await page
     .getByTestId("subtitle-container")
@@ -381,16 +391,22 @@ test("account menu has opaque background, supports searchable 78 languages, and 
   await searchInput.fill("韓国");
   await page.getByRole("option", { name: /韓国語/ }).click();
   await expect(page.getByRole("button", { name: "翻訳先の言語" })).toContainText("韓国語へ翻訳");
+  await openDisplayMenu(page);
   await expect(page.getByRole("radio", { name: "韓国語のみ" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByRole("button", { name: "翻訳先の言語" })).toContainText("韓国語へ翻訳");
+  await openDisplayMenu(page);
   await expect(page.getByRole("radio", { name: "韓国語のみ" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "翻訳先の言語" }).click();
   await page.getByRole("combobox", { name: "翻訳先の言語を検索" }).fill("ja");
   await page.getByRole("option", { name: /日本語/ }).click();
+  await openDisplayMenu(page);
   await expect(page.getByRole("radio", { name: "日本語のみ" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "翻訳を開始" }).click();
 
@@ -399,7 +415,9 @@ test("account menu has opaque background, supports searchable 78 languages, and 
   await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
   await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
 
+  await openDisplayMenu(page);
   await page.getByRole("radio", { name: "2カラム" }).click();
+  await page.keyboard.press("Escape");
   await expect(sourcePane.getByText(/sentence number 12/)).toBeVisible();
   await expect(targetPane.getByText(/パート12番目/)).toBeVisible();
 });
@@ -442,9 +460,10 @@ test("T-11: separates /display projector view via BroadcastChannel and passes ax
 
   await signInAsOrganizer(page);
 
+  await page.getByRole("button", { name: "会場ディスプレイ" }).click();
   const [displayPage] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "プロジェクター画面" }).click(),
+    page.getByRole("button", { name: "この PC の別ウィンドウで開く" }).click(),
   ]);
   await displayPage.waitForLoadState("networkidle");
   await expect(displayPage).toHaveURL(/\/display$/);
@@ -455,6 +474,7 @@ test("T-11: separates /display projector view via BroadcastChannel and passes ax
   await expect(displayContainer.getByText("Hello Projector Screen")).toBeVisible();
   await expect(displayContainer.getByText("プロジェクター画面へようこそ")).toBeVisible();
 
+  await openDisplayMenu(page);
   await page.getByRole("button", { name: "文字サイズを大きくする" }).click();
   await expect
     .poll(async () =>
@@ -509,7 +529,7 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
 
   await signInAsOrganizer(page);
 
-  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByRole("button", { name: /用語・概要/ }).click();
   const topicBox = page.getByLabel("技術的背景・トピック説明");
   await topicBox.fill("x".repeat(4005));
   await expect(page.getByText("文字数上限を超えています")).toBeVisible();
@@ -517,7 +537,7 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "翻訳を開始" })).toBeDisabled();
 
-  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByRole("button", { name: /用語・概要/ }).click();
   await page.getByLabel("登壇タイトル").fill("Edge AI Keynote");
   await page.getByLabel("技術的背景・トピック説明").fill("Realtime subtitle streaming talk.");
   await page.getByLabel("専門用語・固有名詞メモ").fill("Cloudflare Workers = エッジ基盤");
@@ -526,14 +546,14 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
 
   await page.getByRole("button", { name: "翻訳を開始" }).click();
   await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
-  await expect(page.getByText("コンテキスト適用中")).toBeVisible();
+  await expect(page.getByRole("button", { name: /用語・概要/ })).toContainText("反映中");
 
   expect(tokenBodies[0]).toMatchObject({
     customVocabulary: ["Cloudflare Workers"],
   });
   expect(JSON.stringify(setupMessages[0]?.systemInstruction)).toContain("Edge AI Keynote");
 
-  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByRole("button", { name: /用語・概要/ }).click();
   await page.getByLabel("登壇タイトル").fill("Edge AI Keynote Updated");
   const applyBtn = page.getByRole("button", { name: "変更を適用して再接続" });
   await expect(applyBtn).toBeEnabled();
@@ -581,8 +601,8 @@ test("opens settings sheet cleanly (WCAG 2.1 AA) and pauses/resumes without re-r
 
   await signInAsOrganizer(page);
 
-  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
-  await expect(page.getByRole("heading", { name: "翻訳・省コスト・配信設定" })).toBeVisible();
+  await page.getByRole("button", { name: "詳細設定を開く" }).click();
+  await expect(page.getByRole("heading", { name: "詳細設定" })).toBeVisible();
   await expect(page.getByText("無音時に Gemini 送信を停止")).toBeVisible();
 
   const sheetAxe = await new AxeBuilder({ page })
@@ -677,7 +697,7 @@ test("runs bidirectional Q&A mode with dual Gemini sessions and separate languag
 
   await signInAsOrganizer(page);
 
-  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await page.getByRole("button", { name: "詳細設定を開く" }).click();
   await page.getByRole("tab", { name: "双方向・画面" }).click();
   await page.getByRole("radio", { name: "双方向（Q&A）" }).click();
   await page.getByRole("button", { name: "閉じる" }).last().click();
@@ -690,6 +710,7 @@ test("runs bidirectional Q&A mode with dual Gemini sessions and separate languag
   await expect(subtitleContainer.getByText("何か質問はありますか？")).toBeVisible();
   await expect(subtitleContainer.getByText("Please tell us about performance.")).toBeVisible();
 
+  await openDisplayMenu(page);
   await page.getByRole("radio", { name: "日本語のみ" }).click();
   await expect(subtitleContainer.getByText("何か質問はありますか？")).toBeVisible();
   await expect(subtitleContainer.getByText("Please tell us about performance.")).toHaveCount(0);
@@ -821,7 +842,7 @@ test("mixes multiple mics + tab audio live and supports split per-direction inpu
 
   await page.getByRole("button", { name: "翻訳を停止" }).click();
 
-  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await page.getByRole("button", { name: "詳細設定を開く" }).click();
   await page.getByRole("tab", { name: "双方向・画面" }).click();
   await page.getByRole("radio", { name: "双方向（Q&A）" }).click();
   await page.getByRole("radio", { name: "方向別に入力を分ける" }).click();
@@ -834,7 +855,7 @@ test("mixes multiple mics + tab audio live and supports split per-direction inpu
   expect(splitAxe.violations).toEqual([]);
 
   await page.getByRole("button", { name: "閉じる" }).last().click();
-  await expect(page.getByRole("button", { name: /方向別入力/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /言語ごとの入力/ })).toBeVisible();
 
   await page.getByRole("button", { name: "翻訳を開始" }).click();
   await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
@@ -902,7 +923,9 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
       .getByText("GDG Japan へようこそ。本日は低遅延のリアルタイム字幕をデモします。"),
   ).toBeVisible();
 
+  await openDisplayMenu(page);
   await page.getByRole("radio", { name: "2カラム" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "テーマを切り替える" }).click();
   await page.getByRole("menuitemradio", { name: "ダーク" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -917,7 +940,7 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
   await page.getByRole("menuitemradio", { name: "ダーク" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "背景・用語設定" }).click();
+  await page.getByRole("button", { name: /用語・概要/ }).click();
   await page.getByLabel("登壇タイトル").fill("Building Edge AI Apps with Gemini");
   await page
     .getByLabel("技術的背景・トピック説明")
@@ -925,17 +948,18 @@ test("captures UI evidence screenshots across controller, drawers, /display, and
   await captureShot(page, "context-drawer");
   await page.getByRole("button", { name: "閉じる" }).last().click();
 
-  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
-  await expect(page.getByRole("heading", { name: "翻訳・省コスト・配信設定" })).toBeVisible();
+  await page.getByRole("button", { name: "詳細設定を開く" }).click();
+  await expect(page.getByRole("heading", { name: "詳細設定" })).toBeVisible();
   await expect
     .poll(async () => (await page.getByRole("dialog").boundingBox())?.x ?? 9999)
     .toBeLessThan(820);
   await captureShot(page, "settings-sheet");
   await page.getByRole("button", { name: "閉じる" }).last().click();
 
+  await page.getByRole("button", { name: "会場ディスプレイ" }).click();
   const [displayPage] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "プロジェクター画面" }).click(),
+    page.getByRole("button", { name: "この PC の別ウィンドウで開く" }).click(),
   ]);
   await displayPage.waitForLoadState("networkidle");
   await expect(

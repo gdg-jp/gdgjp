@@ -1,4 +1,10 @@
-import { useHydrated, useLatest, useMountEffect, useValueChange } from "@gdgjp/gdg-lib/react";
+import {
+  useHydrated,
+  useInterval,
+  useLatest,
+  useMountEffect,
+  useValueChange,
+} from "@gdgjp/gdg-lib/react";
 import { useCallback, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import {
   type ActiveAudioSource,
@@ -61,6 +67,11 @@ import {
   type DualDirectionTranscriptionEvent,
   DualDirectionTranslationManager,
 } from "~/features/translation/dual-session";
+import {
+  EMPTY_USAGE_STATS,
+  type UsageStats,
+  base64PcmDurationMs,
+} from "~/features/translation/usage";
 import {
   type SubtitleSyncState,
   type SubtitleTransport,
@@ -170,8 +181,24 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const [appliedContextSnapshot, setAppliedContextSnapshot] = useState("");
   const [subtitleState, dispatchSubtitles] = useReducer(subtitleReducer, INITIAL_SUBTITLE_STATE);
   const [roomShare, setRoomShare] = useState<RoomShareState>(INITIAL_ROOM_SHARE_STATE);
+  const [usageStats, setUsageStats] = useState<UsageStats>(EMPTY_USAGE_STATS);
+  const usageRef = useRef<UsageStats>({ ...EMPTY_USAGE_STATS });
+  const usageTickAtRef = useRef<number | null>(null);
 
   const contextValidation = useMemo(() => validateContextPreset(contextPreset), [contextPreset]);
+
+  useInterval(
+    () => {
+      const now = Date.now();
+      const last = usageTickAtRef.current ?? now;
+      usageTickAtRef.current = now;
+      if (connectionStatusRef.current === "connected") {
+        usageRef.current.translatingMs += now - last;
+      }
+      setUsageStats({ ...usageRef.current });
+    },
+    connectionStatus === "idle" || connectionStatus === "error" ? null : 1000,
+  );
 
   const primaryClient = useMemo(
     () => options.translationClient ?? new GeminiLiveClient(new EphemeralTokenAuthProvider()),
@@ -769,15 +796,17 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
         const isDual = bidirectionalRef.current.mode === "bidirectional";
         for (const chunk of result.chunksToSend) {
+          let sessions = 1;
           if (direction === "toA") {
-            dualManager.sendAudioChunkTo("toA", chunk);
+            sessions = dualManager.sendAudioChunkTo("toA", chunk);
           } else if (direction === "toB") {
-            dualManager.sendAudioChunkTo("toB", chunk);
+            sessions = dualManager.sendAudioChunkTo("toB", chunk);
           } else if (isDual) {
-            dualManager.sendAudioChunk(chunk);
+            sessions = dualManager.sendAudioChunk(chunk);
           } else {
             primaryClient.sendAudioChunk(chunk);
           }
+          usageRef.current.sentAudioMs += base64PcmDurationMs(chunk) * sessions;
         }
 
         if (result.sendAudioStreamEnd) {
@@ -868,6 +897,9 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
     await stopLevelMonitor();
     await stopSessionInternal(null);
+    usageRef.current = { ...EMPTY_USAGE_STATS };
+    usageTickAtRef.current = null;
+    setUsageStats(EMPTY_USAGE_STATS);
     setNotice(null);
 
     const mediaDevices = resolveMediaDevices();
@@ -1565,6 +1597,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
   return {
     hydrated,
+    usageStats,
     audioSource,
     setAudioSource: updateAudioSource,
     devices,

@@ -106,18 +106,19 @@ export class DualDirectionTranslationManager {
     await Promise.all([startA, startB]);
   }
 
-  sendAudioChunk(base64Pcm: string): void {
-    if (this.stopped || !this.options) return;
+  sendAudioChunk(base64Pcm: string): number {
+    if (this.stopped || !this.options) return 0;
     if (!this.options.autoPauseOppositeDirection || this.activeDirection === "both") {
       this.clientToA.sendAudioChunk(base64Pcm);
       this.clientToB.sendAudioChunk(base64Pcm);
-      return;
+      return 2;
     }
     if (this.activeDirection === "toA") {
       this.clientToA.sendAudioChunk(base64Pcm);
     } else {
       this.clientToB.sendAudioChunk(base64Pcm);
     }
+    return 1;
   }
 
   sendAudioStreamEnd(): void {
@@ -126,13 +127,14 @@ export class DualDirectionTranslationManager {
     this.clientToB.sendAudioStreamEnd?.();
   }
 
-  sendAudioChunkTo(direction: "toA" | "toB", base64Pcm: string): void {
-    if (this.stopped) return;
+  sendAudioChunkTo(direction: "toA" | "toB", base64Pcm: string): number {
+    if (this.stopped) return 0;
     if (direction === "toA") {
       this.clientToA.sendAudioChunk(base64Pcm);
     } else {
       this.clientToB.sendAudioChunk(base64Pcm);
     }
+    return 1;
   }
 
   sendAudioStreamEndTo(direction: "toA" | "toB"): void {

@@ -11,7 +11,8 @@ import type {
 } from "~/features/translation/client";
 import { ContextDrawer } from "~/features/translator/components/ContextDrawer";
 import { ControlHeader } from "~/features/translator/components/ControlHeader";
-import { DisplayControlBar } from "~/features/translator/components/DisplayControlBar";
+import { DisplaySettingsPopover } from "~/features/translator/components/DisplaySettingsPopover";
+import { OperatorDock } from "~/features/translator/components/OperatorDock";
 import { StatusBanner } from "~/features/translator/components/StatusBanner";
 import { SubtitleStream } from "~/features/translator/components/SubtitleStream";
 import {
@@ -93,73 +94,30 @@ function Harness({
         <ControlHeader
           user={{ name: "Organizer", email: "org@example.com", image: null }}
           accountsUrl="https://accounts.gdgs.jp"
-          canOperate={canOperate}
           connectionStatus={session.connectionStatus}
           statusDetail={session.statusDetail}
-          isRunning={session.isRunning}
-          isPaused={session.isPaused}
-          hasActivePipeline={session.hasActivePipeline}
-          audioSource={session.audioSource}
-          onAudioSourceChange={session.setAudioSource}
-          devices={session.devices}
-          selectedDeviceId={session.selectedDeviceId}
-          onSelectedDeviceChange={session.setSelectedDeviceId}
-          selectedMicIds={session.selectedMicIds}
-          useDefaultMic={session.useDefaultMic}
-          onToggleMicSelection={session.toggleMicSelection}
-          onToggleDefaultMic={session.toggleDefaultMic}
-          stagedTabSources={session.stagedTabSources}
-          captureTabOnStart={session.captureTabOnStart}
-          onCaptureTabOnStartChange={session.setCaptureTabOnStart}
-          onStageTabSource={() => {
-            void session.stageTabSource();
-          }}
-          onRemoveStagedTabSource={session.removeStagedTabSource}
-          activeSources={session.activeSources}
-          onAddLiveTabSource={() => {
-            void session.addLiveTabSource("shared");
-          }}
-          onRemoveLiveSource={session.removeLiveSource}
-          targetLanguageCode={session.targetLanguageCode}
-          onTargetLanguageChange={session.updateTargetLanguage}
-          inputLevel={session.inputLevel}
           vadEnabled={session.vadSettings.enabled}
           vadSpeaking={session.vadSpeaking}
-          activeSourceCount={session.activeSources.length}
-          pendingSplitTabTarget={session.pendingSplitTabTarget}
           bidirectional={session.bidirectional}
           activeDirection={session.activeDirection}
           isRoomSharing={session.roomShare.active}
           roomViewerCount={session.roomShare.viewerCount}
-          micSupported={session.micSupported}
-          tabSupported={session.tabSupported}
+          hasContextContent={session.contextValidation.hasContent}
           contextOverLimit={session.contextValidation.isOverLimit}
           isContextApplied={session.isContextApplied}
           hasUnappliedContextChanges={session.hasUnappliedContextChanges}
-          onStart={() => {
-            void session.startSession();
-          }}
-          onPause={session.pauseSession}
-          onResume={() => {
-            void session.resumeSession();
-          }}
-          onStop={session.stopSession}
-          onOpenSettings={handleOpenSettings}
-          onConnectPendingSplitTab={() => {
-            void session.addLiveTabSource("toB");
-          }}
-        />
-        <DisplayControlBar
-          settings={session.displaySettings}
-          targetLanguageCode={session.targetLanguageCode}
-          bidirectional={session.bidirectional}
-          onUpdateSettings={session.updateDisplaySettings}
-          onClearSubtitles={session.clearSubtitles}
-          hasSubtitles={session.subtitles.length > 0}
           onOpenContextDrawer={() => setContextOpen(true)}
-          hasContextContent={session.contextValidation.hasContent}
-          contextOverLimit={session.contextValidation.isOverLimit}
-          hasUnappliedContextChanges={session.hasUnappliedContextChanges}
+          onOpenSettings={handleOpenSettings}
+          displayControls={
+            <DisplaySettingsPopover
+              settings={session.displaySettings}
+              targetLanguageCode={session.targetLanguageCode}
+              bidirectional={session.bidirectional}
+              onUpdateSettings={session.updateDisplaySettings}
+              onClearSubtitles={session.clearSubtitles}
+              hasSubtitles={session.subtitles.length > 0}
+            />
+          }
         />
         <StatusBanner
           canOperate={canOperate}
@@ -179,6 +137,51 @@ function Harness({
           isRunning={session.isRunning}
           isPaused={session.isPaused}
           bidirectional={session.bidirectional}
+        />
+        <OperatorDock
+          canOperate={canOperate}
+          isRunning={session.isRunning}
+          isPaused={session.isPaused}
+          hasActivePipeline={session.hasActivePipeline}
+          devices={session.devices}
+          selectedDeviceId={session.selectedDeviceId}
+          selectedMicIds={session.selectedMicIds}
+          useDefaultMic={session.useDefaultMic}
+          onToggleMicSelection={session.toggleMicSelection}
+          onToggleDefaultMic={session.toggleDefaultMic}
+          stagedTabSources={session.stagedTabSources}
+          captureTabOnStart={session.captureTabOnStart}
+          onCaptureTabOnStartChange={session.setCaptureTabOnStart}
+          onStageTabSource={() => {
+            void session.stageTabSource();
+          }}
+          onRemoveStagedTabSource={session.removeStagedTabSource}
+          activeSources={session.activeSources}
+          onAddLiveTabSource={() => {
+            void session.addLiveTabSource("shared");
+          }}
+          onRemoveLiveSource={session.removeLiveSource}
+          targetLanguageCode={session.targetLanguageCode}
+          onTargetLanguageChange={session.updateTargetLanguage}
+          inputLevel={session.inputLevel}
+          activeSourceCount={session.activeSources.length}
+          pendingSplitTabTarget={session.pendingSplitTabTarget}
+          bidirectional={session.bidirectional}
+          micSupported={session.micSupported}
+          tabSupported={session.tabSupported}
+          contextOverLimit={session.contextValidation.isOverLimit}
+          onStart={() => {
+            void session.startSession();
+          }}
+          onPause={session.pauseSession}
+          onResume={() => {
+            void session.resumeSession();
+          }}
+          onStop={session.stopSession}
+          onOpenSettings={handleOpenSettings}
+          onConnectPendingSplitTab={() => {
+            void session.addLiveTabSource("toB");
+          }}
         />
         <ContextDrawer
           open={contextOpen}
@@ -240,16 +243,25 @@ function Harness({
           onUpdateBidirectionalSettings={session.updateBidirectionalSettings}
           audienceDisplay={session.audienceDisplay}
           onUpdateAudienceDisplaySettings={session.updateAudienceDisplaySettings}
-          roomShare={session.roomShare}
-          onStartRoomShare={() => {
-            void session.startRoomShare();
-          }}
-          onStopRoomShare={() => {
-            void session.stopRoomShare();
-          }}
         />
       </div>
     </ThemeProvider>
+  );
+}
+
+async function openDisplayPopover() {
+  const trigger = Array.from(document.body.querySelectorAll("button")).find(
+    (btn) => btn.textContent?.trim() === "表示",
+  );
+  if (trigger?.getAttribute("aria-expanded") === "true") return;
+  await act(async () => {
+    trigger?.click();
+  });
+}
+
+function findBodyButton(label: string) {
+  return Array.from(document.body.querySelectorAll("button")).find(
+    (btn) => btn.textContent?.trim() === label,
   );
 }
 
@@ -342,25 +354,22 @@ describe("translator UI integration", () => {
     expect(container.textContent).toContain("Hello GDG");
     expect(container.textContent).toContain("こんにちは GDG");
 
-    const jaOnlyButton = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "日本語のみ",
-    );
+    await openDisplayPopover();
+    const jaOnlyButton = findBodyButton("日本語のみ");
     await act(async () => {
       jaOnlyButton?.click();
     });
     expect(container.textContent).toContain("こんにちは GDG");
     expect(container.textContent).not.toContain("Hello GDG");
 
-    const sourceOnlyButton = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "原文のみ",
-    );
+    const sourceOnlyButton = findBodyButton("原文のみ");
     await act(async () => {
       sourceOnlyButton?.click();
     });
     expect(container.textContent).toContain("Hello GDG");
     expect(container.textContent).not.toContain("こんにちは GDG");
 
-    const largerButton = container.querySelector(
+    const largerButton = document.body.querySelector(
       'button[aria-label="文字サイズを大きくする"]',
     ) as HTMLButtonElement;
     await act(async () => {
@@ -462,7 +471,7 @@ describe("translator UI integration", () => {
     });
 
     const openDrawerButton = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("背景・用語設定"),
+      btn.textContent?.includes("用語・概要"),
     );
     await act(async () => {
       openDrawerButton?.click();
@@ -586,7 +595,7 @@ describe("translator UI integration", () => {
     });
 
     const settingsBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "設定",
+      (btn) => btn.getAttribute("aria-label") === "詳細設定を開く",
     );
     expect(settingsBtn).toBeTruthy();
 
@@ -594,7 +603,7 @@ describe("translator UI integration", () => {
       settingsBtn?.click();
     });
 
-    expect(document.body.textContent).toContain("翻訳・省コスト・配信設定");
+    expect(document.body.textContent).toContain("詳細設定");
     expect(document.body.textContent).toContain("無音時に Gemini 送信を停止");
 
     const modeTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((tab) =>
@@ -648,18 +657,15 @@ describe("translator UI integration", () => {
     expect(container.textContent).toContain("おはようございます");
     expect(container.textContent).toContain("I have a question");
 
-    const langAOnlyBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "日本語のみ",
-    );
+    await openDisplayPopover();
+    const langAOnlyBtn = findBodyButton("日本語のみ");
     await act(async () => {
       langAOnlyBtn?.click();
     });
     expect(container.textContent).toContain("おはようございます");
     expect(container.textContent).not.toContain("I have a question");
 
-    const bothBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "両方表示",
-    );
+    const bothBtn = findBodyButton("両方表示");
     await act(async () => {
       bothBtn?.click();
     });
@@ -749,7 +755,7 @@ describe("translator UI integration", () => {
     });
 
     const settingsBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "設定",
+      (btn) => btn.getAttribute("aria-label") === "詳細設定を開く",
     );
     await act(async () => {
       settingsBtn?.click();

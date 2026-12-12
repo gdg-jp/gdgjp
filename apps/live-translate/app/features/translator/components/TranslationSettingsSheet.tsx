@@ -28,7 +28,6 @@ import {
   ToggleGroupItem,
 } from "@gdgjp/design-system";
 import { useTransientValue, useValueChange } from "@gdgjp/gdg-lib/react";
-import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 import type { ActiveAudioSource, AudioInputDeviceOption } from "~/features/audio/capture";
 import {
@@ -46,10 +45,9 @@ import {
 } from "~/features/subtitles/types";
 import { getLanguageLabel } from "~/features/translation/languages";
 import type { StagedTabSource } from "../use-translator-session";
-import type { RoomShareState } from "../use-translator-session";
 import { LanguageCombobox } from "./LanguageCombobox";
 
-export type SettingsSheetTab = "vad" | "bidirectional" | "sharing";
+export type SettingsSheetTab = "vad" | "bidirectional";
 
 export interface TranslationSettingsSheetProps {
   open: boolean;
@@ -87,9 +85,6 @@ export interface TranslationSettingsSheetProps {
   onUpdateBidirectionalSettings: (patch: Partial<BidirectionalSettings>) => void;
   audienceDisplay: AudienceDisplaySettings;
   onUpdateAudienceDisplaySettings: (patch: Partial<AudienceDisplaySettings>) => void;
-  roomShare: RoomShareState;
-  onStartRoomShare: () => void;
-  onStopRoomShare: () => void;
 }
 
 export function TranslationSettingsSheet({
@@ -128,13 +123,9 @@ export function TranslationSettingsSheet({
   onUpdateBidirectionalSettings,
   audienceDisplay,
   onUpdateAudienceDisplaySettings,
-  roomShare,
-  onStartRoomShare,
-  onStopRoomShare,
 }: TranslationSettingsSheetProps) {
   const [activeTab, setActiveTab] = useState<SettingsSheetTab>(initialTab);
   const [liveMicCandidate, setLiveMicCandidate] = useState<string>("");
-  const [copiedTarget, showCopied] = useTransientValue<string>(2000);
 
   useValueChange(open, () => {
     if (open) {
@@ -171,41 +162,30 @@ export function TranslationSettingsSheet({
     deviceId: "",
   };
 
-  const handleCopy = async (label: string, url: string) => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(url);
-      showCopied(label);
-    } catch {}
-  };
-
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="lt-settings-sheet flex flex-col gap-4 overflow-y-auto">
         <div className="space-y-1.5 pr-8">
-          <SheetTitle>翻訳・省コスト・配信設定</SheetTitle>
+          <SheetTitle>詳細設定</SheetTitle>
           <SheetDescription>
-            無音時のAPI停止感度、Q&A向け双方向翻訳、会場プロジェクターや別端末向けの共有設定を行えます。
+            音声の入れ方、翻訳の向き、参加者用ページと会場ディスプレイの見え方を変えられます。
           </SheetDescription>
         </div>
 
         <Tabs
           value={activeTab}
           onValueChange={(value) => {
-            if (value === "vad" || value === "bidirectional" || value === "sharing") {
+            if (value === "vad" || value === "bidirectional") {
               setActiveTab(value);
             }
           }}
         >
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="vad" className="lt-touch-target text-xs sm:text-sm">
               音声・省コスト
             </TabsTrigger>
             <TabsTrigger value="bidirectional" className="lt-touch-target text-xs sm:text-sm">
               双方向・画面
-            </TabsTrigger>
-            <TabsTrigger value="sharing" className="lt-touch-target text-xs sm:text-sm">
-              別端末共有
             </TabsTrigger>
           </TabsList>
 
@@ -847,114 +827,6 @@ export function TranslationSettingsSheet({
                   </SelectContent>
                 </Select>
               </FormField>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="sharing" className="mt-4 space-y-4">
-            <div className="space-y-3 rounded-lg border border-border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold">別端末リアルタイム配信</span>
-                {roomShare.active && (
-                  <Badge tone={roomShare.status === "connected" ? "success" : "info"}>
-                    閲覧中: {roomShare.viewerCount} 台
-                  </Badge>
-                )}
-              </div>
-              <p className="text-xs text-muted">
-                ログイン不要の閲覧専用 URL と QR
-                コードを発行します。参加者のスマートフォン、登壇者手元の確認端末、会場プロジェクター用
-                PC からリアルタイムに字幕を閲覧できます。
-              </p>
-
-              {roomShare.error && (
-                <Alert tone="danger" title="配信ルームエラー">
-                  {roomShare.error}
-                </Alert>
-              )}
-
-              {!roomShare.active ? (
-                <Button
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  className="lt-touch-target"
-                  disabled={!canOperate}
-                  onClick={onStartRoomShare}
-                >
-                  <Icons name="Radio" size={16} aria-hidden="true" />
-                  別端末共有を開始（URL / QR発行）
-                </Button>
-              ) : (
-                <div className="space-y-4">
-                  <Button
-                    variant="danger"
-                    size="md"
-                    fullWidth
-                    className="lt-touch-target"
-                    onClick={onStopRoomShare}
-                  >
-                    <Icons name="X" size={16} aria-hidden="true" />
-                    別端末共有を終了
-                  </Button>
-
-                  {roomShare.watchUrl && (
-                    <div className="flex flex-col items-center gap-2 rounded-lg border border-border p-3">
-                      <span className="text-xs font-semibold text-muted">
-                        参加者読み取り用 QR コード
-                      </span>
-                      <div className="lt-qr-box">
-                        <QRCodeSVG
-                          value={roomShare.watchUrl}
-                          size={144}
-                          bgColor="transparent"
-                          fgColor="currentColor"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {[
-                    { key: "attendee", label: "参加者向け URL", url: roomShare.watchUrl },
-                    { key: "speaker", label: "登壇者モニター URL", url: roomShare.speakerUrl },
-                    {
-                      key: "projector",
-                      label: "会場プロジェクター URL",
-                      url: roomShare.projectorUrl,
-                    },
-                  ]
-                    .filter((item) => item.url.length > 0)
-                    .map((item) => (
-                      <div key={item.key} className="space-y-1.5">
-                        <label
-                          htmlFor={`lt-share-url-${item.key}`}
-                          className="text-xs font-semibold text-muted"
-                        >
-                          {item.label}
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id={`lt-share-url-${item.key}`}
-                            value={item.url}
-                            readOnly
-                            aria-label={item.label}
-                            className="font-mono text-xs"
-                          />
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="lt-touch-target shrink-0"
-                            aria-label={`${item.label}をコピー`}
-                            onClick={() => {
-                              void handleCopy(item.key, item.url);
-                            }}
-                          >
-                            {copiedTarget === item.key ? "コピー済" : "コピー"}
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              )}
             </div>
           </TabsContent>
         </Tabs>

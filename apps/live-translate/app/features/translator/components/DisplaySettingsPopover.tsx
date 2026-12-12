@@ -1,9 +1,10 @@
 import {
-  Badge,
   Button,
   IconButton,
   Icons,
-  Inline,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   SliderRange,
   SliderRoot,
   SliderThumb,
@@ -22,18 +23,13 @@ import {
 } from "~/features/subtitles/types";
 import { getLanguageLabel } from "~/features/translation/languages";
 
-export interface DisplayControlBarProps {
+export interface DisplaySettingsPopoverProps {
   settings: DisplaySettings;
   targetLanguageCode: string;
   bidirectional?: BidirectionalSettings;
   onUpdateSettings: (patch: Partial<DisplaySettings>) => void;
   onClearSubtitles: () => void;
   hasSubtitles: boolean;
-  onOpenContextDrawer?: () => void;
-  onOpenDisplayWindow?: () => void;
-  hasContextContent?: boolean;
-  contextOverLimit?: boolean;
-  hasUnappliedContextChanges?: boolean;
 }
 
 const FONT_STEP_PX = 4;
@@ -66,19 +62,14 @@ function normalizeFilterMode(
   return "both";
 }
 
-export function DisplayControlBar({
+export function DisplaySettingsPopover({
   settings,
   targetLanguageCode,
   bidirectional,
   onUpdateSettings,
   onClearSubtitles,
   hasSubtitles,
-  onOpenContextDrawer,
-  onOpenDisplayWindow,
-  hasContextContent = false,
-  contextOverLimit = false,
-  hasUnappliedContextChanges = false,
-}: DisplayControlBarProps) {
+}: DisplaySettingsPopoverProps) {
   const isBidirectional = bidirectional?.mode === "bidirectional";
   const targetLabel = getLanguageLabel(targetLanguageCode);
   const langALabel = bidirectional ? getLanguageLabel(bidirectional.languageA) : targetLabel;
@@ -90,9 +81,16 @@ export function DisplayControlBar({
   );
 
   return (
-    <section className="lt-control-bar" aria-label="字幕表示設定">
-      <div className="lt-controls-inner flex flex-wrap items-center justify-between gap-3">
-        <Inline className="items-center">
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="md" className="lt-touch-target gap-1.5">
+          <Icons name="SlidersHorizontal" size={16} aria-hidden="true" />
+          表示
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="lt-display-popover space-y-4 p-4">
+        <div className="space-y-1.5">
+          <span className="text-xs font-semibold text-muted">表示する言語</span>
           <ToggleGroup
             type="single"
             className="lt-toggle-group"
@@ -127,7 +125,10 @@ export function DisplayControlBar({
               </>
             )}
           </ToggleGroup>
+        </div>
 
+        <div className="space-y-1.5">
+          <span className="text-xs font-semibold text-muted">並べ方</span>
           <ToggleGroup
             type="single"
             className="lt-toggle-group"
@@ -139,19 +140,20 @@ export function DisplayControlBar({
               }
             }}
           >
-            <ToggleGroupItem value="stacked" className="lt-touch-target px-3">
-              上下分割
-            </ToggleGroupItem>
             <ToggleGroupItem value="two-column" className="lt-touch-target px-3">
               2カラム
+            </ToggleGroupItem>
+            <ToggleGroupItem value="stacked" className="lt-touch-target px-3">
+              上下分割
             </ToggleGroupItem>
             <ToggleGroupItem value="compact" className="lt-touch-target px-3">
               直近3行
             </ToggleGroupItem>
           </ToggleGroup>
-        </Inline>
+        </div>
 
-        <Inline className="items-center">
+        <div className="space-y-1.5">
+          <span className="text-xs font-semibold text-muted">文字の大きさ</span>
           <div className="flex items-center gap-2">
             <IconButton
               variant="outline"
@@ -163,8 +165,7 @@ export function DisplayControlBar({
             >
               <Icons name="AArrowDown" size={16} aria-hidden="true" />
             </IconButton>
-
-            <div className="w-32">
+            <div className="flex-1">
               <SliderRoot
                 min={MIN_FONT_SIZE_PX}
                 max={MAX_FONT_SIZE_PX}
@@ -182,7 +183,6 @@ export function DisplayControlBar({
                 <SliderThumb aria-label="文字サイズ" />
               </SliderRoot>
             </div>
-
             <IconButton
               variant="outline"
               size="sm"
@@ -193,67 +193,35 @@ export function DisplayControlBar({
             >
               <Icons name="AArrowUp" size={16} aria-hidden="true" />
             </IconButton>
-
             <span className="w-12 text-right text-sm font-semibold tabular-nums">
               {settings.fontSizePx}px
             </span>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <Switch
-              id="lt-auto-scroll"
-              checked={settings.autoScroll}
-              onCheckedChange={(checked) => onUpdateSettings({ autoScroll: checked })}
-              aria-label="自動スクロール"
-            />
-            <label htmlFor="lt-auto-scroll" className="text-sm font-medium">
-              自動スクロール
-            </label>
-          </div>
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="lt-auto-scroll" className="text-sm font-medium">
+            新しい字幕まで自動で送る
+          </label>
+          <Switch
+            id="lt-auto-scroll"
+            checked={settings.autoScroll}
+            onCheckedChange={(checked) => onUpdateSettings({ autoScroll: checked })}
+          />
+        </div>
 
-          <Button
-            variant="outline"
-            size="md"
-            className="lt-touch-target"
-            disabled={!hasSubtitles}
-            onClick={onClearSubtitles}
-          >
-            <Icons name="Trash2" size={16} aria-hidden="true" />
-            履歴をクリア
-          </Button>
-
-          {onOpenContextDrawer && (
-            <Button
-              variant="outline"
-              size="md"
-              className="lt-touch-target"
-              onClick={onOpenContextDrawer}
-            >
-              <Icons name="FileText" size={16} aria-hidden="true" />
-              背景・用語設定
-              {contextOverLimit ? (
-                <Badge tone="danger">超過</Badge>
-              ) : hasUnappliedContextChanges ? (
-                <Badge tone="warning">未適用</Badge>
-              ) : hasContextContent ? (
-                <Badge tone="info">設定済</Badge>
-              ) : null}
-            </Button>
-          )}
-
-          {onOpenDisplayWindow && (
-            <Button
-              variant="outline"
-              size="md"
-              className="lt-touch-target"
-              onClick={onOpenDisplayWindow}
-            >
-              <Icons name="ExternalLink" size={16} aria-hidden="true" />
-              プロジェクター画面
-            </Button>
-          )}
-        </Inline>
-      </div>
-    </section>
+        <Button
+          variant="outline"
+          size="md"
+          fullWidth
+          className="lt-touch-target"
+          disabled={!hasSubtitles}
+          onClick={onClearSubtitles}
+        >
+          <Icons name="Trash2" size={16} aria-hidden="true" />
+          字幕の履歴を消す
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
