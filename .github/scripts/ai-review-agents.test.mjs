@@ -111,7 +111,7 @@ test("a Claude Code answer without structured output falls back to its text, and
   );
 });
 
-test("Antigravity runs sandboxed with the Gemini API key and cannot write files", () => {
+test("Antigravity runs sandboxed with the stored login and cannot write files", () => {
   const args = antigravityArgs({
     model: "gemini-4-neon",
     effort: "high",
@@ -125,7 +125,7 @@ test("Antigravity runs sandboxed with the Gemini API key and cannot write files"
   assert.ok(args.includes("--sandbox"));
   assert.ok(!args.includes("--dangerously-skip-permissions"));
   const settings = antigravitySettings(MCP);
-  assert.equal(settings.modelProvider, "gemini");
+  assert.equal(settings.modelProvider, undefined);
   assert.ok(settings.permissions.deny.includes("write_file"));
   assert.ok(settings.permissions.deny.includes("mcp(browser/upload)"));
   assert.deepEqual(settings.permissions.allow, ["mcp(browser/*)"]);
@@ -137,8 +137,8 @@ test("Antigravity receives the prompt on stdin, registers the browser, and retur
   const runner = new AntigravityRunner({
     model: "gemini-4-neon-high",
     effort: "high",
-    apiKey: "gemini-key-secret-value",
-    secrets: ["gemini-key-secret-value"],
+    home: "/agy-home",
+    secrets: [],
     run: async (command, args, options) => {
       calls.push({ command, args, options });
       if (args[0] === "mcp") return { stdout: "", stderr: "" };
@@ -156,12 +156,16 @@ test("Antigravity receives the prompt on stdin, registers the browser, and retur
   });
   const result = await runner.exec({ cwd: "/w", prompt: "review", schema: SCHEMA, mcp: MCP });
   assert.deepEqual(result, { ok: true });
-  assert.deepEqual(calls[0].args, ["mcp", "add", "browser", "--", "docker", "run", "-i"]);
-  const message = JSON.parse(calls[1].options.input);
+  assert.deepEqual(calls[0].args, ["mcp", "remove", "browser"]);
+  assert.deepEqual(calls[1].args, ["mcp", "add", "browser", "--", "docker", "run", "-i"]);
+  const message = JSON.parse(calls[2].options.input);
   assert.equal(message.event, "user");
   assert.equal(message.message.content[0].text, "review");
-  assert.equal(calls[1].options.env.GEMINI_API_KEY, "gemini-key-secret-value");
-  assert.equal(calls[1].options.env.HOME, calls[0].options.env.HOME);
+  for (const call of calls) {
+    assert.equal(call.options.env.HOME, "/agy-home");
+    assert.equal(call.options.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+    assert.equal(call.options.env.GEMINI_API_KEY, undefined);
+  }
 });
 
 test("an Antigravity run that ends without a successful result fails", () => {
@@ -190,5 +194,7 @@ test("the review workflow reads the model and effort from repository variables",
     false,
   );
   assert.match(agent.env.CLAUDE_CODE_OAUTH_TOKEN, /provider == 'claude'/);
-  assert.match(agent.env.GEMINI_API_KEY, /provider == 'antigravity'/);
+  assert.equal(agent.env.GEMINI_API_KEY, undefined);
+  const restore = review.jobs.agent.steps.find((step) => step.id === "agy-restore");
+  assert.equal(restore.if, "needs.plan.outputs.provider == 'antigravity'");
 });

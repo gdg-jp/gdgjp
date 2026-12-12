@@ -13,6 +13,7 @@ import {
 } from "./ai-review-agents.mjs";
 import { Preview, selectPreviewApp } from "./ai-review-preview.mjs";
 import { CONTEXT_WINDOW, SessionStore, rollouts } from "./ai-review-sessions.mjs";
+import { AUTH_ARTIFACT, readStateSecrets } from "./antigravity-auth.mjs";
 import { AppTokenSource, GitHubClient, readAuthSecrets, redact } from "./codex-auth.mjs";
 import {
   EvidenceLoader,
@@ -1573,9 +1574,10 @@ export async function createRunner(choice, tokens) {
     return new ClaudeRunner({ model, effort, token, secrets: [token, ...shared], run });
   }
   if (choice.provider === "antigravity") {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new Error("GEMINI_API_KEY must be set");
-    return new AntigravityRunner({ model, effort, apiKey, secrets: [apiKey, ...shared], run });
+    const home = process.env.ANTIGRAVITY_HOME;
+    if (!home) throw new Error("ANTIGRAVITY_HOME must name the restored Antigravity login");
+    const secrets = [...(await readStateSecrets(home)), ...shared];
+    return new AntigravityRunner({ model, effort, home, secrets, run });
   }
   const codexHome = process.env.CODEX_HOME;
   return new CodexRunner({
@@ -1620,7 +1622,7 @@ async function main() {
     const signedIn = {
       codex: async () => (await actions.latestArtifact("codex-auth")) !== null,
       claude: async () => process.env.CLAUDE_SIGNED_IN === "true",
-      antigravity: async () => process.env.ANTIGRAVITY_SIGNED_IN === "true",
+      antigravity: async () => (await actions.latestArtifact(AUTH_ARTIFACT)) !== null,
     }[choice.provider];
     console.log(`GDG-chan reviews with ${choice.provider} ${choice.label}.`);
     const work = await plan({

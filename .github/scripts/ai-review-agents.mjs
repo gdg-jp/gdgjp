@@ -43,7 +43,7 @@ export function resolveModel({ model, effort } = {}) {
 export const SIGN_IN_HINTS = {
   codex: "Codex is not signed in; run the AI login workflow",
   claude: "Claude is not signed in; set the CLAUDE_CODE_OAUTH_TOKEN secret",
-  antigravity: "Antigravity is not signed in; set the GEMINI_API_KEY secret",
+  antigravity: "Antigravity is not signed in; run the AI login workflow with provider antigravity",
 };
 
 const READ_ONLY_TOOLS = ["Read", "Grep", "Glob", "Bash", "LS", "TodoWrite"];
@@ -155,9 +155,10 @@ export class ClaudeRunner {
   }
 }
 
+const BROWSER = "browser";
+
 export function antigravitySettings(mcp) {
   return {
-    modelProvider: "gemini",
     toolPermission: "proceed-in-sandbox",
     artifactReviewPolicy: "always-proceed",
     allowNonWorkspaceAccess: false,
@@ -214,10 +215,10 @@ export function parseAntigravityOutput(stdout) {
 }
 
 export class AntigravityRunner {
-  constructor({ model, effort, apiKey, secrets, run, timeoutMs = 40 * 60 * 1000 }) {
+  constructor({ model, effort, home, secrets, run, timeoutMs = 40 * 60 * 1000 }) {
     this.model = model;
     this.effort = effort;
-    this.apiKey = apiKey;
+    this.home = home;
     this.secrets = secrets;
     this.sessions = null;
     this.run = run;
@@ -226,21 +227,20 @@ export class AntigravityRunner {
 
   async exec({ cwd, prompt, schema, mcp = null }) {
     const scratch = await mkdtemp(join(tmpdir(), "agy-run-"));
-    const home = join(scratch, "home");
-    await mkdir(home, { recursive: true });
     const schemaPath = join(scratch, "schema.json");
     const settingsPath = join(scratch, "settings.json");
     await writeFile(schemaPath, JSON.stringify(schema));
     await writeFile(settingsPath, JSON.stringify(antigravitySettings(mcp)));
     const env = {
       PATH: process.env.PATH,
-      HOME: home,
+      HOME: this.home,
       LANG: "C.UTF-8",
-      GEMINI_API_KEY: this.apiKey,
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
       AGY_CLI_DISABLE_AUTO_UPDATE: "1",
       AGY_CLI_NONINTERACTIVE_HEADLESS: "1",
     };
     try {
+      await this.run("agy", ["mcp", "remove", BROWSER], { cwd, env }).catch(() => undefined);
       if (mcp) {
         await this.run("agy", ["mcp", "add", mcp.name, "--", mcp.command, ...mcp.args], {
           cwd,

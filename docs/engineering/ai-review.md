@@ -18,7 +18,7 @@ Each CLI signs in its own way:
 | --- | --- |
 | Codex | A ChatGPT account through the [AI login workflow](../../.github/workflows/ai-login.yml). |
 | Claude Code | The `CLAUDE_CODE_OAUTH_TOKEN` secret of the `ai-review` environment (create it with `claude setup-token`). |
-| Antigravity | The `GEMINI_API_KEY` secret of the `ai-review` environment (a Gemini API key from Google AI Studio). |
+| Antigravity | A Google account through the AI login workflow with `provider` = `antigravity`: open the URL the run prints, sign in, then run the workflow again with the authorization code in `code`. The waiting run finishes the login and stores it like the Codex login. |
 
 Every CLI reads the checkout without write tools, and its shell runs in a sandbox without
 network access. Only Codex keeps its session between runs on the same pull request.
@@ -54,7 +54,8 @@ no event for reactions, so after reacting, comment `/ai-review` to have GDG-chan
 | pending, "The pull request that reviewed this commit is closed" | A closed pull request's success is withdrawn from its head commit. |
 | success | At least one review ran and all of its findings are resolved. |
 | error, "Codex is not signed in" | Run the AI login workflow. |
-| error, "Claude is not signed in" / "Antigravity is not signed in" | Set the secret named in the status. |
+| error, "Claude is not signed in" | Set the `CLAUDE_CODE_OAUTH_TOKEN` secret. |
+| error, "Antigravity is not signed in" | Run the AI login workflow with `provider` = `antigravity`. |
 | error, "Codex agent failed" | Read the linked run; comment `/ai-review` or re-add the label to retry. |
 
 ## Checking the app in a browser

@@ -84,7 +84,6 @@ jobs:
           CODE_REVIEW_AI_MODEL: ${{ vars.CODE_REVIEW_AI_MODEL }}
           CODE_REVIEW_AI_EFFORT: ${{ vars.CODE_REVIEW_AI_EFFORT }}
           CLAUDE_SIGNED_IN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-          ANTIGRAVITY_SIGNED_IN: ${{ secrets.GEMINI_API_KEY != '' }}
         run: node .github/scripts/codex-review.mjs plan
 
   agent:
@@ -136,6 +135,15 @@ jobs:
         run: |
           echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
           node .github/scripts/codex-auth.mjs restore "$RUNNER_TEMP/codex-home"
+      - name: Restore Antigravity login
+        id: agy-restore
+        if: needs.plan.outputs.provider == 'antigravity'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: |
+          echo "ANTIGRAVITY_HOME=$RUNNER_TEMP/agy-home" >> "$GITHUB_ENV"
+          node .github/scripts/antigravity-auth.mjs restore "$RUNNER_TEMP/agy-home"
       - name: Restore review sessions
         id: sessions
         if: needs.plan.outputs.provider == 'codex'
@@ -158,7 +166,6 @@ jobs:
           CODE_REVIEW_AI_MODEL: ${{ vars.CODE_REVIEW_AI_MODEL }}
           CODE_REVIEW_AI_EFFORT: ${{ vars.CODE_REVIEW_AI_EFFORT }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.provider == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          GEMINI_API_KEY: ${{ needs.plan.outputs.provider == 'antigravity' && secrets.GEMINI_API_KEY || '' }}
           NUMBERS: ${{ needs.plan.outputs.numbers }}
         run: node .github/scripts/codex-review.mjs agent "$NUMBERS"
       - name: Store review sessions
@@ -194,3 +201,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/codex-auth.mjs prune
+      - name: Prepare refreshed Antigravity login
+        id: agy-save
+        if: always() && steps.agy-restore.outcome == 'success'
+        env:
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: node .github/scripts/antigravity-auth.mjs save "$ANTIGRAVITY_HOME" "$RUNNER_TEMP/agy-auth-upload"
+      - name: Store refreshed Antigravity login
+        if: always() && steps.agy-save.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-auth
+          path: ${{ runner.temp }}/agy-auth-upload/antigravity-auth.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Delete older Antigravity logins
+        if: always() && steps.agy-save.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/antigravity-auth.mjs prune
