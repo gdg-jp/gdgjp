@@ -421,6 +421,9 @@ describe("accounts auth", () => {
         scopes: ["openid", "email", "profile"],
       }),
     ).resolves.toEqual({ email: "a@example.com", email_verified: false, name: "A" });
+    await expect(
+      idToken({ user: { id: "u1", email: null, name: 7 }, scopes: ["openid", "email", "profile"] }),
+    ).resolves.toEqual({});
     await expect(idToken({ user, scopes: ["openid"] })).resolves.toEqual({});
   });
 
