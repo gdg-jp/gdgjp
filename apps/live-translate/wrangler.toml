@@ -1,0 +1,44 @@
+name = "gdgjp-live-translate"
+main = "./workers/app.ts"
+compatibility_date = "2026-07-28"
+compatibility_flags = ["nodejs_compat"]
+
+[alias]
+"virtual:react-router/server-build" = "./build/server/index.js"
+
+[vars]
+ENVIRONMENT = "production"
+APP_URL = "https://translate.gdgs.jp"
+ACCOUNTS_URL = "https://accounts.gdgs.jp"
+IDP_URL = "https://accounts.gdgs.jp"
+IDP_CLIENT_ID = "live-translate"
+GEMINI_LIVE_TRANSLATE_MODEL = "gemini-4-live-translate"
+
+[assets]
+binding = "ASSETS"
+directory = "./build/client"
+
+[[routes]]
+pattern = "translate.gdgs.jp"
+custom_domain = true
+
+# Relying-party auth tables (user, oidc_session) only.
+[[d1_databases]]
+binding = "DB"
+database_name = "gdgjp-live-translate-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "./migrations"
+
+# Worker-to-Worker OIDC stays on Cloudflare's internal network.
+[[services]]
+binding = "ACCOUNTS"
+service = "gdgjp-accounts"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true

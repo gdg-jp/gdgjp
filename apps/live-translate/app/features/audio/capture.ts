@@ -1,0 +1,231 @@
+import { pcmBufferToBase64 } from "./pcm";
+
+export interface AudioInputDeviceOption {
+  deviceId: string;
+  label: string;
+}
+
+export type AudioCaptureErrorCode =
+  | "unsupported-browser"
+  | "mic-permission-denied"
+  | "mic-not-found"
+  | "mic-capture-failed"
+  | "tab-audio-missing"
+  | "tab-capture-cancelled"
+  | "worklet-failed";
+
+export class AudioCaptureError extends Error {
+  constructor(
+    public readonly code: AudioCaptureErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AudioCaptureError";
+  }
+}
+
+export interface MediaDevicesLike {
+  enumerateDevices?: () => Promise<MediaDeviceInfo[]>;
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  getDisplayMedia?: (options?: DisplayMediaStreamOptions) => Promise<MediaStream>;
+}
+
+export interface AudioWorkletPipelineHandle {
+  stop: () => Promise<void>;
+}
+
+export interface AudioWorkletPipelineCallbacks {
+  onPcmChunk: (base64Pcm: string) => void;
+  onLevel: (level: number) => void;
+  onTrackEnded: () => void;
+}
+
+export function isTabAudioCaptureSupported(mediaDevices?: MediaDevicesLike | null): boolean {
+  return typeof mediaDevices?.getDisplayMedia === "function";
+}
+
+export function isMicrophoneCaptureSupported(mediaDevices?: MediaDevicesLike | null): boolean {
+  return typeof mediaDevices?.getUserMedia === "function";
+}
+
+export async function listAudioInputDevices(
+  mediaDevices?: MediaDevicesLike | null,
+): Promise<AudioInputDeviceOption[]> {
+  if (typeof mediaDevices?.enumerateDevices !== "function") {
+    return [];
+  }
+  const devices = await mediaDevices.enumerateDevices();
+  let unnamedIndex = 1;
+  return devices
+    .filter((device) => device.kind === "audioinput")
+    .map((device) => {
+      const label = device.label.trim();
+      if (label.length > 0) {
+        return { deviceId: device.deviceId, label };
+      }
+      const fallback = `マイク ${unnamedIndex}`;
+      unnamedIndex += 1;
+      return { deviceId: device.deviceId, label: fallback };
+    });
+}
+
+export async function captureMicrophone(
+  deviceId: string | undefined,
+  mediaDevices?: MediaDevicesLike | null,
+): Promise<MediaStream> {
+  if (typeof mediaDevices?.getUserMedia !== "function") {
+    throw new AudioCaptureError(
+      "unsupported-browser",
+      "このブラウザはマイク入力に対応していません。デスクトップ版 Chrome / Edge をご利用ください。",
+    );
+  }
+  const audioConstraints: MediaTrackConstraints = deviceId
+    ? {
+        deviceId: { exact: deviceId },
+        echoCancellation: true,
+        noiseSuppression: true,
+      }
+    : {
+        echoCancellation: true,
+        noiseSuppression: true,
+      };
+
+  try {
+    return await mediaDevices.getUserMedia({ audio: audioConstraints });
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : "";
+    if (errorName === "NotAllowedError" || errorName === "PermissionDeniedError") {
+      throw new AudioCaptureError(
+        "mic-permission-denied",
+        "マイクの使用が許可されませんでした。ブラウザのアドレスバー左側のサイト設定からマイクを許可してください。",
+      );
+    }
+    if (errorName === "NotFoundError" || errorName === "OverconstrainedError") {
+      throw new AudioCaptureError(
+        "mic-not-found",
+        "選択されたマイクデバイスが見つかりません。接続を確認して再選択してください。",
+      );
+    }
+    throw new AudioCaptureError(
+      "mic-capture-failed",
+      "マイク音声の取得に失敗しました。他のアプリが占有していないか確認してください。",
+    );
+  }
+}
+
+export async function captureTabAudio(
+  mediaDevices?: MediaDevicesLike | null,
+): Promise<MediaStream> {
+  if (typeof mediaDevices?.getDisplayMedia !== "function") {
+    throw new AudioCaptureError(
+      "unsupported-browser",
+      "このブラウザは他タブ音声の取得に対応していません。デスクトップ版 Chrome / Edge をご利用ください。",
+    );
+  }
+
+  let stream: MediaStream;
+  try {
+    stream = await mediaDevices.getDisplayMedia({ video: true, audio: true });
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : "";
+    if (errorName === "NotAllowedError" || errorName === "AbortError") {
+      throw new AudioCaptureError(
+        "tab-capture-cancelled",
+        "タブ共有がキャンセルされました。もう一度共有するタブを選択してください。",
+      );
+    }
+    throw new AudioCaptureError(
+      "tab-capture-cancelled",
+      "他タブ音声の取得を開始できませんでした。推奨ブラウザ（デスクトップ版 Chrome / Edge）でお試しください。",
+    );
+  }
+
+  for (const videoTrack of stream.getVideoTracks()) {
+    videoTrack.stop();
+  }
+
+  const audioTracks = stream.getAudioTracks();
+  if (audioTracks.length === 0) {
+    throw new AudioCaptureError(
+      "tab-audio-missing",
+      "タブの音声が共有されていません。『タブの音声も共有する』をオンにして再選択してください。",
+    );
+  }
+
+  return new MediaStream(audioTracks);
+}
+
+export async function startAudioWorkletPipeline(
+  stream: MediaStream,
+  workletUrl: string,
+  callbacks: AudioWorkletPipelineCallbacks,
+): Promise<AudioWorkletPipelineHandle> {
+  const AudioContextClass = typeof window !== "undefined" ? window.AudioContext : undefined;
+  if (!AudioContextClass) {
+    throw new AudioCaptureError("unsupported-browser", "Web Audio API を利用できない環境です。");
+  }
+
+  const context = new AudioContextClass();
+  let stopped = false;
+
+  try {
+    await context.audioWorklet.addModule(workletUrl);
+  } catch {
+    await context.close().catch(() => undefined);
+    throw new AudioCaptureError(
+      "worklet-failed",
+      "音声処理モジュールの読み込みに失敗しました。ページを再読み込みしてください。",
+    );
+  }
+
+  if (context.state === "suspended") {
+    await context.resume();
+  }
+
+  const source = context.createMediaStreamSource(stream);
+  const workletNode = new AudioWorkletNode(context, "pcm-capture-processor", {
+    numberOfInputs: 1,
+    numberOfOutputs: 0,
+    channelCount: 1,
+  });
+
+  workletNode.port.onmessage = (
+    event: MessageEvent<{ pcmBuffer?: ArrayBuffer; rmsLevel?: number }>,
+  ) => {
+    if (stopped) return;
+    const { pcmBuffer, rmsLevel } = event.data ?? {};
+    if (typeof rmsLevel === "number") {
+      callbacks.onLevel(rmsLevel);
+    }
+    if (pcmBuffer instanceof ArrayBuffer) {
+      callbacks.onPcmChunk(pcmBufferToBase64(pcmBuffer));
+    }
+  };
+
+  source.connect(workletNode);
+
+  const audioTracks = stream.getAudioTracks();
+  const handleEnded = () => {
+    if (!stopped) {
+      callbacks.onTrackEnded();
+    }
+  };
+  for (const track of audioTracks) {
+    track.addEventListener("ended", handleEnded, { once: true });
+  }
+
+  return {
+    stop: async () => {
+      if (stopped) return;
+      stopped = true;
+      for (const track of audioTracks) {
+        track.removeEventListener("ended", handleEnded);
+        track.stop();
+      }
+      workletNode.port.onmessage = null;
+      source.disconnect();
+      workletNode.disconnect();
+      await context.close().catch(() => undefined);
+    },
+  };
+}

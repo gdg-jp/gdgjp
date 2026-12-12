@@ -1,0 +1,14 @@
+# Secrets — set as production secrets with `wrangler secret put <NAME>`.
+RP_SESSION_SECRET=""
+IDP_CLIENT_SECRET=""
+GEMINI_API_KEY=""
+
+# Model override (default: gemini-4-live-translate).
+GEMINI_LIVE_TRANSLATE_MODEL=gemini-4-live-translate
+
+# Override prod URLs from wrangler.toml so dev points at the local accounts IdP.
+APP_URL=http://localhost:5194
+ACCOUNTS_URL=http://localhost:5173
+IDP_URL=http://localhost:5173
+IDP_CLIENT_ID=live-translate
+ENVIRONMENT=development

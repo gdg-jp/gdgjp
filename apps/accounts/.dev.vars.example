@@ -61,5 +61,8 @@ MCP_REDIRECT_URLS=http://localhost:5192/callback
 MEET_CLIENT_SECRET=""
 MEET_CLIENT_ID=meet
 MEET_REDIRECT_URLS=http://localhost:5193/api/auth/callback/gdgjp
+LIVE_TRANSLATE_CLIENT_SECRET=""
+LIVE_TRANSLATE_CLIENT_ID=live-translate
+LIVE_TRANSLATE_REDIRECT_URLS=http://localhost:5194/api/auth/callback/gdgjp
 
 RESEND_API_KEY=""

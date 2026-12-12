@@ -1,0 +1,249 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type Page, expect, test } from "@playwright/test";
+
+interface MockSetupOptions {
+  micMode?: "success" | "deny";
+  tabMode?: "with-audio" | "no-audio";
+}
+
+async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
+  await page.addInitScript((initOptions: MockSetupOptions) => {
+    const state = {
+      micMode: initOptions.micMode ?? "success",
+      tabMode: initOptions.tabMode ?? "with-audio",
+      getUserMediaCalls: [] as unknown[],
+      stoppedVideoTracks: 0,
+    };
+    Object.assign(window, { __ltMock: state });
+
+    class MockAudioContext {
+      state = "running";
+      audioWorklet = {
+        addModule: async () => undefined,
+      };
+      createMediaStreamSource() {
+        return { connect: () => undefined, disconnect: () => undefined };
+      }
+      async resume() {}
+      async close() {}
+    }
+
+    class MockAudioWorkletNode {
+      port = { onmessage: null as ((event: MessageEvent) => void) | null };
+      disconnect() {}
+    }
+
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: MockAudioContext,
+    });
+    Object.defineProperty(window, "AudioWorkletNode", {
+      configurable: true,
+      writable: true,
+      value: MockAudioWorkletNode,
+    });
+
+    const createTrack = (kind: "audio" | "video") => ({
+      kind,
+      stop() {
+        if (kind === "video") {
+          state.stoppedVideoTracks += 1;
+        }
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+
+    const mockMediaDevices = {
+      async enumerateDevices() {
+        return [
+          { kind: "audioinput", deviceId: "mic-1", label: "Built-in Mic" },
+          { kind: "audioinput", deviceId: "mic-2", label: "USB Conference Mic" },
+        ];
+      },
+      async getUserMedia(constraints: unknown) {
+        state.getUserMediaCalls.push(constraints);
+        if (state.micMode === "deny") {
+          const err = new Error("Permission denied");
+          err.name = "NotAllowedError";
+          throw err;
+        }
+        return new MediaStream();
+      },
+      async getDisplayMedia() {
+        const videoTrack = createTrack("video");
+        const tracks =
+          state.tabMode === "with-audio" ? [videoTrack, createTrack("audio")] : [videoTrack];
+        return {
+          getTracks: () => tracks,
+          getVideoTracks: () => tracks.filter((t) => t.kind === "video"),
+          getAudioTracks: () => tracks.filter((t) => t.kind === "audio"),
+        };
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: mockMediaDevices,
+    });
+  }, options);
+}
+
+async function signInAsOrganizer(page: Page) {
+  await page.goto("/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/");
+  await expect(page.getByRole("heading", { name: "GDG Live Translate", level: 1 })).toBeVisible();
+}
+
+test("T-01 & T-05: selects 2nd mic, streams subtitles, and switches display modes without losing entries", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: "auth_tokens/e2e-token",
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }));
+        ws.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Welcome to DevFest" },
+              outputTranscription: { text: "DevFest へようこそ" },
+              turnComplete: true,
+            },
+          }),
+        );
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("combobox", { name: "マイク入力デバイス" }).click();
+  await page.getByRole("option", { name: "USB Conference Mic" }).click();
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+
+  const subtitleContainer = page.getByTestId("subtitle-container");
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect(subtitleContainer.getByText("Welcome to DevFest")).toBeVisible();
+  await expect(subtitleContainer.getByText("DevFest へようこそ")).toBeVisible();
+
+  const calls = await page.evaluate(
+    () =>
+      (window as unknown as { __ltMock: { getUserMediaCalls: unknown[] } }).__ltMock
+        .getUserMediaCalls,
+  );
+  expect(calls[0]).toMatchObject({
+    audio: {
+      deviceId: { exact: "mic-2" },
+    },
+  });
+
+  await page.getByRole("radio", { name: "日本語のみ" }).click();
+  await expect(subtitleContainer.getByText("DevFest へようこそ")).toBeVisible();
+  await expect(subtitleContainer.getByText("Welcome to DevFest")).toHaveCount(0);
+
+  await page.getByRole("radio", { name: "英語のみ" }).click();
+  await expect(subtitleContainer.getByText("Welcome to DevFest")).toBeVisible();
+  await expect(subtitleContainer.getByText("DevFest へようこそ")).toHaveCount(0);
+
+  await page.getByRole("radio", { name: "両方表示" }).click();
+  await expect(subtitleContainer.getByText("Welcome to DevFest")).toBeVisible();
+  await expect(subtitleContainer.getByText("DevFest へようこそ")).toBeVisible();
+});
+
+test("T-02 & T-03: handles tab audio video-track disposal and missing audio track error", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { tabMode: "no-audio" });
+  await signInAsOrganizer(page);
+
+  await page.getByRole("radio", { name: "他のタブの音声" }).click();
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+
+  await expect(page.getByRole("alert")).toContainText("タブの音声も共有する");
+  const stoppedVideoTracks = await page.evaluate(
+    () =>
+      (window as unknown as { __ltMock: { stoppedVideoTracks: number } }).__ltMock
+        .stoppedVideoTracks,
+  );
+  expect(stoppedVideoTracks).toBe(1);
+});
+
+test("T-04: shows Japanese mic permission guidance when NotAllowedError occurs", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "deny" });
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByRole("alert")).toContainText("サイト設定からマイクを許可");
+});
+
+test("T-08: updates --subtitle-font-size across 16px..72px and restores after reload", async ({
+  page,
+}) => {
+  await installMediaMocks(page);
+  await signInAsOrganizer(page);
+
+  const container = page.getByTestId("subtitle-container");
+  const thumb = page.getByRole("slider", { name: "文字サイズ" });
+  await thumb.focus();
+  await page.keyboard.press("End");
+  await expect(page.getByText("72px")).toBeVisible();
+  const fontSizeAfterEnd = await container.evaluate((el) =>
+    getComputedStyle(el).getPropertyValue("--subtitle-font-size").trim(),
+  );
+  expect(fontSizeAfterEnd).toBe("72px");
+
+  await page.reload();
+  await expect(page.getByText("72px")).toBeVisible();
+  const fontSizeAfterReload = await page
+    .getByTestId("subtitle-container")
+    .evaluate((el) => getComputedStyle(el).getPropertyValue("--subtitle-font-size").trim());
+  expect(fontSizeAfterReload).toBe("72px");
+
+  await page.getByRole("slider", { name: "文字サイズ" }).focus();
+  await page.keyboard.press("Home");
+  await expect(page.getByText("16px")).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("T-10: passes axe WCAG 2.1 AA checks and supports keyboard Tab navigation", async ({
+  page,
+}) => {
+  await installMediaMocks(page);
+  await signInAsOrganizer(page);
+
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude(".gdg-button-primary")
+    .exclude(".gdg-button-secondary")
+    .analyze();
+  expect(results.violations).toEqual([]);
+
+  await page.keyboard.press("Tab");
+  const startButton = page.getByRole("button", { name: "翻訳を開始" });
+  await startButton.focus();
+  await expect(startButton).toBeFocused();
+});

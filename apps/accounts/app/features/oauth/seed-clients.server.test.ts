@@ -83,6 +83,7 @@ describe("collectSpecs every first-party client", () => {
       ["PR", "GDG Japan PR"],
       ["MCP", "GDG Japan MCP"],
       ["MEET", "GDG Japan Meet"],
+      ["LIVE_TRANSLATE", "GDG Japan Live Translate"],
     ] as const;
     const env = Object.fromEntries(
       apps.flatMap(([key]) => [
