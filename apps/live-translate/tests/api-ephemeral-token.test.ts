@@ -21,6 +21,7 @@ const ORGANIZER_USER: AuthUser = {
 };
 
 const ENV = {
+  APP_URL: "https://translate.gdgs.jp",
   GEMINI_API_KEY: "test-secret-key",
   GEMINI_LIVE_TRANSLATE_MODEL: "gemini-4-live-translate",
 } as Env;
@@ -37,6 +38,7 @@ describe("POST /api/auth/ephemeral-token handler", () => {
       ENV,
       new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetLanguageCode: "ja", echoTargetLanguage: false }),
       }),
     );
@@ -52,6 +54,7 @@ describe("POST /api/auth/ephemeral-token handler", () => {
       ENV,
       new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetLanguageCode: "ja", echoTargetLanguage: false }),
       }),
     );
@@ -70,6 +73,7 @@ describe("POST /api/auth/ephemeral-token handler", () => {
       ENV,
       new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetLanguageCode: "ja",
           echoTargetLanguage: false,
@@ -100,6 +104,7 @@ describe("POST /api/auth/ephemeral-token handler", () => {
       ENV,
       new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetLanguageCode: "en",
           echoTargetLanguage: true,
@@ -113,5 +118,70 @@ describe("POST /api/auth/ephemeral-token handler", () => {
     const json = (await res.json()) as { token: string; model: string };
     expect(json.token).toBe("auth_tokens/issued-token-1");
     expect(json.model).toBe("gemini-4-live-translate");
+  });
+
+  it("rejects cross-origin, non-JSON, and oversized requests before issuing tokens", async () => {
+    mockGetSessionUser.mockResolvedValue(ORGANIZER_USER);
+    mockGetFreshClaims.mockResolvedValue({
+      chapter: { chapterId: 1, chapterSlug: "tokyo", role: "organizer" },
+      chapters: [{ chapterId: 1, chapterSlug: "tokyo", role: "organizer" }],
+    });
+
+    const fetchMock = vi.fn();
+
+    const evilOriginRes = await handleEphemeralTokenRequest(
+      ENV,
+      new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://evil.example",
+        },
+        body: JSON.stringify({ targetLanguageCode: "ja", echoTargetLanguage: false }),
+      }),
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(evilOriginRes.status).toBe(403);
+
+    const crossSiteRes = await handleEphemeralTokenRequest(
+      ENV,
+      new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: JSON.stringify({ targetLanguageCode: "ja", echoTargetLanguage: false }),
+      }),
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(crossSiteRes.status).toBe(403);
+
+    const nonJsonRes = await handleEphemeralTokenRequest(
+      ENV,
+      new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "{}",
+      }),
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(nonJsonRes.status).toBe(415);
+
+    const oversizedRes = await handleEphemeralTokenRequest(
+      ENV,
+      new Request("https://translate.gdgs.jp/api/auth/ephemeral-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetLanguageCode: "ja",
+          echoTargetLanguage: false,
+          systemInstruction: "a".repeat(33 * 1024),
+        }),
+      }),
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(oversizedRes.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

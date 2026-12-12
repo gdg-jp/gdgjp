@@ -4,13 +4,29 @@ test("unauthenticated access to / redirects to /signin?return_to=%2F", async ({ 
   const response = await request.get("/", { maxRedirects: 0 });
   expect(response.status()).toBe(302);
   expect(response.headers().location).toContain("/signin?return_to=%2F");
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(response.headers()["x-frame-options"]).toBe("DENY");
+  expect(response.headers()["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(response.headers()["permissions-policy"]).toContain("microphone=(self)");
 });
 
-test("unauthenticated POST /api/auth/ephemeral-token returns 401", async ({ request }) => {
+test("unauthenticated access to /display redirects to /signin?return_to=%2Fdisplay", async ({
+  request,
+}) => {
+  const response = await request.get("/display", { maxRedirects: 0 });
+  expect(response.status()).toBe(302);
+  expect(response.headers().location).toContain("/signin?return_to=%2Fdisplay");
+});
+
+test("unauthenticated POST /api/auth/ephemeral-token returns 401 with security headers", async ({
+  request,
+}) => {
   const response = await request.post("/api/auth/ephemeral-token", {
     data: { targetLanguageCode: "ja", echoTargetLanguage: false },
   });
   expect(response.status()).toBe(401);
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(response.headers()["x-frame-options"]).toBe("DENY");
 });
 
 test("organizer can access controller and member is blocked with 403 on token endpoint", async ({

@@ -39,6 +39,17 @@ export class EphemeralTokenUpstreamError extends Error {
 const AUTH_TOKENS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/auth_tokens";
 const TOKEN_EXPIRE_MS = 30 * 60 * 1000;
 const NEW_SESSION_EXPIRE_MS = 60 * 1000;
+const MAX_REQUEST_BODY_BYTES = 32 * 1024;
+
+function resolveExpectedOrigin(env: Pick<Env, "APP_URL">, request: Request): string {
+  const configured = env.APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {}
+  }
+  return new URL(request.url).origin;
+}
 
 export function resolveLiveTranslateModel(env: Pick<Env, "GEMINI_LIVE_TRANSLATE_MODEL">): string {
   const configured = env.GEMINI_LIVE_TRANSLATE_MODEL?.trim();
@@ -216,6 +227,33 @@ export async function handleEphemeralTokenRequest(
     return Response.json({ error: "POST メソッドのみ許可されています。" }, { status: 405 });
   }
 
+  const secFetchSite = request.headers.get("Sec-Fetch-Site")?.toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return Response.json(
+      { error: "クロスオリジンからのリクエストは許可されていません。" },
+      { status: 403 },
+    );
+  }
+
+  const originHeader = request.headers.get("Origin");
+  if (originHeader) {
+    const expectedOrigin = resolveExpectedOrigin(env, request);
+    if (originHeader !== expectedOrigin) {
+      return Response.json(
+        { error: "許可されていないオリジンからのリクエストです。" },
+        { status: 403 },
+      );
+    }
+  }
+
+  const contentType = request.headers.get("Content-Type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    return Response.json(
+      { error: "Content-Type は application/json を指定してください。" },
+      { status: 415 },
+    );
+  }
+
   try {
     await requireOperatorApiAccess(env, request);
   } catch (error) {
@@ -223,9 +261,21 @@ export async function handleEphemeralTokenRequest(
     return Response.json({ error: "認証エラーが発生しました。" }, { status: 500 });
   }
 
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader) {
+    const declaredLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BODY_BYTES) {
+      return Response.json({ error: "リクエストサイズが大きすぎます。" }, { status: 413 });
+    }
+  }
+
   let body: unknown;
   try {
-    body = await request.json();
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BODY_BYTES) {
+      return Response.json({ error: "リクエストサイズが大きすぎます。" }, { status: 413 });
+    }
+    body = JSON.parse(rawBody);
   } catch {
     return Response.json({ error: "JSON ボディを解析できませんでした。" }, { status: 400 });
   }

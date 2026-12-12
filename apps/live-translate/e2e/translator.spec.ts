@@ -236,18 +236,40 @@ test("T-08: updates --subtitle-font-size across 16px..72px and restores after re
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test("T-10: passes axe WCAG 2.1 AA checks and supports keyboard Tab navigation", async ({
+test("T-10: passes axe WCAG 2.1 AA in dark/light themes, avoids outer scroll when toolbars wrap, and supports Tab navigation", async ({
   page,
 }) => {
   await installMediaMocks(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await signInAsOrganizer(page);
 
-  const results = await new AxeBuilder({ page })
+  const darkResults = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .exclude(".gdg-button-primary")
     .exclude(".gdg-button-secondary")
     .analyze();
-  expect(results.violations).toEqual([]);
+  expect(darkResults.violations).toEqual([]);
+
+  const overflow1280 = await page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+  expect(overflow1280).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1024, height: 720 });
+  const overflow1024 = await page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+  expect(overflow1024).toBeLessThanOrEqual(0);
+
+  await page.getByRole("button", { name: "テーマを切り替える" }).click();
+  await page.getByRole("menuitemradio", { name: "ライト" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  const lightResults = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude(".gdg-button-primary")
+    .exclude(".gdg-button-secondary")
+    .analyze();
+  expect(lightResults.violations).toEqual([]);
 
   await page.keyboard.press("Tab");
   const startButton = page.getByRole("button", { name: "翻訳を開始" });

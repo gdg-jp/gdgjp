@@ -1,6 +1,7 @@
 import { IconButton, Icons } from "@gdgjp/design-system";
 import { useEventListener, useMountEffect } from "@gdgjp/gdg-lib/react";
 import { useCallback, useRef, useState } from "react";
+import { requireUser } from "~/features/auth/access.server";
 import {
   clampFontSizePx,
   loadDisplaySettings,
@@ -20,9 +21,15 @@ import {
   type SubtitleTransport,
   createDefaultSubtitleTransport,
 } from "~/features/transport/transport";
+import type { Route } from "./+types/display";
 
 export function meta() {
   return [{ title: "プロジェクター表示 — GDG Japan Live Translate" }];
+}
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  await requireUser(context.cloudflare.env, request);
+  return null;
 }
 
 const FONT_STEP_PX = 4;

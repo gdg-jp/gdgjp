@@ -20,15 +20,21 @@ export function StatusBanner({
   onRetry,
   onDismiss,
 }: StatusBannerProps) {
+  const showPermissionAlert = !canOperate;
+  const showUnsupportedAlert = hydrated && (!micSupported || !tabSupported);
+  if (!showPermissionAlert && !showUnsupportedAlert && !notice) {
+    return null;
+  }
+
   return (
-    <div className="lt-controls-inner space-y-3 px-4 pt-3">
-      {!canOperate && (
+    <div className="lt-status-banner lt-controls-inner space-y-3 px-4 pt-3">
+      {showPermissionAlert && (
         <Alert tone="warning" title="閲覧のみ可能（オーガナイザー権限が必要です）">
           翻訳セッションの開始には、所属 GDG
           チャプターのオーガナイザー権限が必要です。権限が必要な場合はチャプター運営者へお問い合わせください。
         </Alert>
       )}
-      {hydrated && (!micSupported || !tabSupported) && (
+      {showUnsupportedAlert && (
         <Alert tone="warning" title="一部の音声キャプチャ機能が利用できません">
           推奨ブラウザはデスクトップ版 Google Chrome / Microsoft Edge の最新安定版です。
         </Alert>
