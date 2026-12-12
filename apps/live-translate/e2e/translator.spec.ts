@@ -163,8 +163,10 @@ test("T-01 & T-05: selects 2nd mic, streams subtitles, and switches display mode
 
   await signInAsOrganizer(page);
 
-  await page.getByRole("combobox", { name: "マイク入力デバイス" }).click();
-  await page.getByRole("option", { name: "USB Conference Mic" }).click();
+  await page.getByRole("button", { name: "マイク入力を選択" }).click();
+  await page.getByRole("checkbox", { name: "Built-in Mic" }).click();
+  await page.getByRole("checkbox", { name: "USB Conference Mic" }).click();
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "翻訳を開始" }).click();
 
@@ -203,8 +205,8 @@ test("T-02 & T-03: handles tab audio video-track disposal and missing audio trac
   await installMediaMocks(page, { tabMode: "no-audio" });
   await signInAsOrganizer(page);
 
-  await page.getByRole("radio", { name: "他のタブの音声" }).click();
-  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await page.getByRole("button", { name: "他タブ音声を選択" }).click();
+  await page.getByRole("button", { name: "タブを選択して追加" }).click();
 
   await expect(page.getByRole("alert")).toContainText("タブの音声も共有する");
   const stoppedVideoTracks = await page.evaluate(
@@ -312,8 +314,9 @@ test("handles empty pre-permission audioinput deviceId without throwing Select e
   await installMediaMocks(page, { prePermission: true });
   await signInAsOrganizer(page);
 
-  await expect(page.getByRole("combobox", { name: "マイク入力デバイス" })).toBeDisabled();
-  await expect(page.getByText("既定のマイク（開始時に許可）")).toBeVisible();
+  await expect(page.getByRole("button", { name: "マイク入力を選択" })).toContainText(
+    "既定のマイク（開始時に許可）",
+  );
   expect(errors).toEqual([]);
 });
 
@@ -778,26 +781,39 @@ test("mixes multiple mics + tab audio live and supports split per-direction inpu
 
   await signInAsOrganizer(page);
 
-  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
-  await page.getByRole("switch", { name: "追加マイク USB Conference Mic を同時に使用" }).click();
-  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await page.getByRole("button", { name: "マイク入力を選択" }).click();
+  await page.getByRole("checkbox", { name: "USB Conference Mic" }).click();
+  await expect(page.getByRole("button", { name: "マイク入力を選択" })).toContainText(
+    "マイク (2台)",
+  );
 
-  await page.getByRole("button", { name: "翻訳を開始" }).click();
-  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "複数入力 (2)" })).toBeVisible();
+  const popoverAxe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude(".gdg-button-primary")
+    .exclude(".gdg-button-secondary")
+    .analyze();
+  expect(popoverAxe.violations).toEqual([]);
 
-  await page.getByRole("button", { name: "複数入力 (2)" }).click();
-  await page.getByRole("button", { name: "他タブ音声を追加" }).click();
-  await expect(page.getByText("稼働中: 3 件")).toBeVisible();
-  await page.getByRole("button", { name: "閉じる" }).last().click();
-  await expect(page.getByRole("button", { name: "複数入力 (3)" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
-  const videoStopsAfterTabAdd = await page.evaluate(
+  await page.getByRole("button", { name: "他タブ音声を選択" }).click();
+  await page.getByRole("button", { name: "タブを選択して追加" }).click();
+  await page.getByRole("button", { name: "タブを選択して追加" }).click();
+  await expect(page.getByRole("button", { name: "他タブ音声を選択" })).toContainText(
+    "タブ音声 (2)",
+  );
+  await page.keyboard.press("Escape");
+
+  const videoStopsPreStart = await page.evaluate(
     () =>
       (window as unknown as { __ltMock: { stoppedVideoTracks: number } }).__ltMock
         .stoppedVideoTracks,
   );
-  expect(videoStopsAfterTabAdd).toBe(1);
+  expect(videoStopsPreStart).toBe(2);
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "複数入力 (4)" })).toBeVisible();
 
   await page.getByRole("button", { name: "翻訳を停止" }).click();
 

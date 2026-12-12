@@ -45,6 +45,7 @@ import {
   type ViewerRolePreset,
 } from "~/features/subtitles/types";
 import { getLanguageLabel } from "~/features/translation/languages";
+import type { StagedTabSource } from "../use-translator-session";
 import type { RoomShareState } from "../use-translator-session";
 import { LanguageCombobox } from "./LanguageCombobox";
 
@@ -62,9 +63,14 @@ export interface TranslationSettingsSheetProps {
   tabSupported?: boolean;
   devices?: AudioInputDeviceOption[];
   selectedDeviceId?: string;
+  selectedMicIds?: string[];
   additionalMicIds?: string[];
+  stagedTabSources?: StagedTabSource[];
   activeSources?: ActiveAudioSource[];
+  onToggleMicSelection?: (deviceId: string) => void;
   onToggleAdditionalMic?: (deviceId: string) => void;
+  onStageTabSource?: () => void;
+  onRemoveStagedTabSource?: (id: string) => void;
   onAddLiveMicSource?: (deviceId: string, direction?: "shared" | "toA" | "toB") => void;
   onAddLiveTabSource?: (direction?: "shared" | "toA" | "toB") => void;
   onRemoveLiveSource?: (sourceId: string) => void;
@@ -98,9 +104,14 @@ export function TranslationSettingsSheet({
   tabSupported = false,
   devices = [],
   selectedDeviceId = "",
-  additionalMicIds = [],
+  selectedMicIds,
+  additionalMicIds: _additionalMicIds = [],
+  stagedTabSources = [],
   activeSources = [],
+  onToggleMicSelection,
   onToggleAdditionalMic,
+  onStageTabSource,
+  onRemoveStagedTabSource,
   onAddLiveMicSource,
   onAddLiveTabSource,
   onRemoveLiveSource,
@@ -141,9 +152,7 @@ export function TranslationSettingsSheet({
   const isSplitBidirectional =
     bidirectional.mode === "bidirectional" && bidirectional.inputRouting === "split";
   const selectableDevices = devices.filter((device) => device.deviceId.trim().length > 0);
-  const extraMicCandidates = selectableDevices.filter(
-    (device) => !(audioSource === "mic" && device.deviceId === selectedDeviceId),
-  );
+  const effectiveMicIds = selectedMicIds ?? (selectedDeviceId ? [selectedDeviceId] : []);
   const selectedLiveMicId =
     (liveMicCandidate && selectableDevices.some((item) => item.deviceId === liveMicCandidate)
       ? liveMicCandidate
@@ -394,10 +403,10 @@ export function TranslationSettingsSheet({
                   現在「双方向・画面」タブで方向別入力が選択されているため、入力ソースの指定はそちらから行えます。
                 </p>
               ) : !hasActivePipeline ? (
-                <div className="space-y-2.5">
-                  {extraMicCandidates.length > 0 ? (
-                    extraMicCandidates.map((device) => {
-                      const enabled = additionalMicIds.includes(device.deviceId);
+                <div className="space-y-3">
+                  {selectableDevices.length > 0 ? (
+                    selectableDevices.map((device) => {
+                      const enabled = effectiveMicIds.includes(device.deviceId);
                       return (
                         <div
                           key={device.deviceId}
@@ -407,20 +416,63 @@ export function TranslationSettingsSheet({
                             <span className="block truncate text-sm font-medium">
                               {device.label}
                             </span>
-                            <span className="text-xs text-muted">開始時に同時ミックス</span>
+                            <span className="text-xs text-muted">開始時にミックス</span>
                           </div>
                           <Switch
                             checked={enabled}
-                            onCheckedChange={() => onToggleAdditionalMic?.(device.deviceId)}
-                            aria-label={`追加マイク ${device.label} を同時に使用`}
+                            onCheckedChange={() =>
+                              onToggleMicSelection
+                                ? onToggleMicSelection(device.deviceId)
+                                : onToggleAdditionalMic?.(device.deviceId)
+                            }
+                            aria-label={`マイク ${device.label} を同時に使用`}
                           />
                         </div>
                       );
                     })
                   ) : (
                     <p className="text-xs text-muted">
-                      追加できる他マイクが見つかりません。セッション開始後にはこの画面から別のタブ音声やマイクを後から追加することもできます。
+                      追加できる他マイクが見つかりません。ヘッダー左上のメニューやこの画面からタブ音声を事前追加することもできます。
                     </p>
+                  )}
+
+                  {stagedTabSources.length > 0 && (
+                    <ul className="space-y-2" aria-label="予約中のタブ音声一覧">
+                      {stagedTabSources.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Icons name="MonitorCheck" size={14} aria-hidden="true" />
+                            <span className="truncate font-medium">{item.label}</span>
+                          </div>
+                          {onRemoveStagedTabSource && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="lt-touch-target shrink-0"
+                              aria-label={`${item.label} を予約から外す`}
+                              onClick={() => onRemoveStagedTabSource(item.id)}
+                            >
+                              外す
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {tabSupported && onStageTabSource && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="lt-touch-target gap-1.5"
+                      onClick={onStageTabSource}
+                    >
+                      <Icons name="MonitorCheck" size={14} aria-hidden="true" />
+                      他タブ音声を追加
+                    </Button>
                   )}
                 </div>
               ) : (
@@ -884,6 +936,7 @@ export function TranslationSettingsSheet({
                             id={`lt-share-url-${item.key}`}
                             value={item.url}
                             readOnly
+                            aria-label={item.label}
                             className="font-mono text-xs"
                           />
                           <Button

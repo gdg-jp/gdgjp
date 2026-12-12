@@ -99,6 +99,11 @@ export interface RoomShareState {
   error: string | null;
 }
 
+export interface StagedTabSource {
+  id: string;
+  label: string;
+}
+
 const INITIAL_ROOM_SHARE_STATE: RoomShareState = {
   active: false,
   roomId: null,
@@ -145,8 +150,10 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
   const [audioSource, setAudioSource] = useState<AudioSourceType>("mic");
   const [devices, setDevices] = useState<AudioInputDeviceOption[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
-  const [additionalMicIds, setAdditionalMicIds] = useState<string[]>([]);
+  const [selectedMicIds, setSelectedMicIds] = useState<string[]>([]);
+  const [useDefaultMic, setUseDefaultMic] = useState(true);
+  const [stagedTabSources, setStagedTabSources] = useState<StagedTabSource[]>([]);
+  const [captureTabOnStart, setCaptureTabOnStart] = useState(false);
   const [activeSources, setActiveSources] = useState<ActiveAudioSource[]>([]);
   const [pendingSplitTabTarget, setPendingSplitTabTarget] = useState<"toB" | null>(null);
   const [echoTargetLanguage, setEchoTargetLanguage] = useState(false);
@@ -198,15 +205,35 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const autoPausedRef = useRef(false);
   const resumingFromAutoPauseRef = useRef(false);
   const sourceSeqRef = useRef(0);
+  const stagedTabSeqRef = useRef(0);
+  const micSelectionTouchedRef = useRef(false);
+  const stagedTabStreamsRef = useRef(
+    new Map<string, { stream: MediaStream; cleanupEnded: () => void }>(),
+  );
   const levelARef = useRef(0);
   const levelBRef = useRef(0);
+
+  const selectedDeviceId = selectedMicIds[0] ?? "";
+  const additionalMicIds = useMemo(() => selectedMicIds.slice(1), [selectedMicIds]);
+
+  const setSelectedDeviceId = useCallback((value: string) => {
+    micSelectionTouchedRef.current = true;
+    setSelectedMicIds(value ? [value] : []);
+    setUseDefaultMic(Boolean(value));
+  }, []);
 
   const devicesRef = useRef<AudioInputDeviceOption[]>(devices);
   devicesRef.current = devices;
   const activeSourcesRef = useRef<ActiveAudioSource[]>(activeSources);
   activeSourcesRef.current = activeSources;
-  const additionalMicIdsRef = useRef<string[]>(additionalMicIds);
-  additionalMicIdsRef.current = additionalMicIds;
+  const selectedMicIdsRef = useRef<string[]>(selectedMicIds);
+  selectedMicIdsRef.current = selectedMicIds;
+  const useDefaultMicRef = useRef<boolean>(useDefaultMic);
+  useDefaultMicRef.current = useDefaultMic;
+  const stagedTabSourcesRef = useRef<StagedTabSource[]>(stagedTabSources);
+  stagedTabSourcesRef.current = stagedTabSources;
+  const captureTabOnStartRef = useRef<boolean>(captureTabOnStart);
+  captureTabOnStartRef.current = captureTabOnStart;
   const selectedDeviceIdRef = useRef<string>(selectedDeviceId);
   selectedDeviceIdRef.current = selectedDeviceId;
   const targetLanguageRef = useRef<string>(targetLanguageCode);
@@ -343,15 +370,16 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     try {
       const list = await listAudioInputDevices(mediaDevices);
       setDevices(list);
-      setSelectedDeviceId((current) => {
-        if (current && list.some((device) => device.deviceId === current)) {
-          return current;
+      setSelectedMicIds((current) => {
+        const filtered = current.filter((id) => list.some((device) => device.deviceId === id));
+        if (filtered.length > 0) {
+          return filtered;
         }
-        return list[0]?.deviceId ?? "";
+        if (!micSelectionTouchedRef.current && useDefaultMicRef.current && list[0]) {
+          return [list[0].deviceId];
+        }
+        return [];
       });
-      setAdditionalMicIds((current) =>
-        current.filter((id) => list.some((device) => device.deviceId === id)),
-      );
 
       const disconnectedMics = activeSourcesRef.current.filter(
         (src) =>
@@ -390,11 +418,35 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     } catch {}
   }, [resolveMediaDevices, stopSessionInternal]);
 
+  const removeStagedTabSource = useCallback((id: string) => {
+    const entry = stagedTabStreamsRef.current.get(id);
+    if (entry) {
+      entry.cleanupEnded();
+      for (const track of entry.stream.getTracks()) {
+        track.stop();
+      }
+      stagedTabStreamsRef.current.delete(id);
+    }
+    setStagedTabSources((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const clearAllStagedTabs = useCallback(() => {
+    for (const entry of stagedTabStreamsRef.current.values()) {
+      entry.cleanupEnded();
+      for (const track of entry.stream.getTracks()) {
+        track.stop();
+      }
+    }
+    stagedTabStreamsRef.current.clear();
+    setStagedTabSources([]);
+  }, []);
+
   const latestRefreshDevices = useLatest(refreshDevices);
   const latestCleanup = useLatest(() => {
     void stopSessionInternal(null);
     void stopLevelMonitor();
     void stopRoomShare();
+    clearAllStagedTabs();
     transport.close();
   });
 
@@ -950,57 +1002,107 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       return;
     }
 
-    activeSourceRef.current = audioSource;
+    const stagedEntries = stagedTabSourcesRef.current;
+    const shouldCaptureTabNow = stagedEntries.length === 0 && captureTabOnStartRef.current;
+    const micIdsToCapture: Array<string | undefined> =
+      devicesRef.current.length > 0
+        ? selectedMicIdsRef.current
+        : useDefaultMicRef.current
+          ? [undefined]
+          : [];
+
+    if (stagedEntries.length === 0 && !shouldCaptureTabNow && micIdsToCapture.length === 0) {
+      setConnectionStatus("idle");
+      setNotice({
+        tone: "warning",
+        title: "音声入力が選択されていません",
+        description: "左上のメニューからマイクまたはタブ音声を選択してから開始してください。",
+        canRetry: false,
+      });
+      return;
+    }
+
+    activeSourceRef.current = stagedEntries.length > 0 || shouldCaptureTabNow ? "tab" : "mic";
     const namedStreams: NamedMediaStream[] = [];
     const activeList: ActiveAudioSource[] = [];
 
-    try {
-      const primaryStream =
-        audioSource === "mic"
-          ? await captureMicrophone(selectedDeviceId || undefined, mediaDevices)
-          : await captureTabAudio(mediaDevices);
-      const primaryId = nextSourceId(audioSource);
-      namedStreams.push({ id: primaryId, stream: primaryStream });
-      activeList.push({
-        id: primaryId,
-        kind: audioSource,
-        label: audioSource === "mic" ? resolveDeviceLabel(selectedDeviceId) : "タブ音声 1",
-        ...(audioSource === "mic" && selectedDeviceId ? { deviceId: selectedDeviceId } : {}),
-        direction: "shared",
-      });
-      void refreshDevices();
-    } catch (error) {
+    if (shouldCaptureTabNow) {
+      try {
+        const tabStream = await captureTabAudio(mediaDevices);
+        const tabId = nextSourceId("tab");
+        namedStreams.push({ id: tabId, stream: tabStream });
+        activeList.push({
+          id: tabId,
+          kind: "tab",
+          label: "タブ音声 1",
+          direction: "shared",
+        });
+      } catch (error) {
+        const description =
+          error instanceof AudioCaptureError ? error.message : "音声入力の開始に失敗しました。";
+        setConnectionStatus("idle");
+        setNotice({
+          tone: "danger",
+          title: "他タブ音声を取得できません",
+          description,
+          canRetry: true,
+        });
+        return;
+      }
+    }
+
+    const failedMics: string[] = [];
+    let firstMicError: unknown = null;
+    for (const micId of micIdsToCapture) {
+      try {
+        const micStream = await captureMicrophone(micId, mediaDevices);
+        const sourceId = nextSourceId("mic");
+        namedStreams.push({ id: sourceId, stream: micStream });
+        activeList.push({
+          id: sourceId,
+          kind: "mic",
+          label: resolveDeviceLabel(micId),
+          ...(micId ? { deviceId: micId } : {}),
+          direction: "shared",
+        });
+      } catch (error) {
+        if (!firstMicError) firstMicError = error;
+        failedMics.push(resolveDeviceLabel(micId));
+      }
+    }
+    void refreshDevices();
+
+    if (namedStreams.length === 0 && stagedEntries.length === 0) {
       const description =
-        error instanceof AudioCaptureError ? error.message : "音声入力の開始に失敗しました。";
+        firstMicError instanceof AudioCaptureError
+          ? firstMicError.message
+          : "音声入力の開始に失敗しました。";
       setConnectionStatus("idle");
       setNotice({
         tone: "danger",
-        title: audioSource === "mic" ? "マイク音声を取得できません" : "他タブ音声を取得できません",
+        title: "マイク音声を取得できません",
         description,
         canRetry: true,
       });
       return;
     }
 
-    const extraMics = additionalMicIdsRef.current.filter(
-      (id) => !(audioSource === "mic" && id === selectedDeviceId),
-    );
-    const failedExtraMics: string[] = [];
-    for (const extraId of extraMics) {
-      try {
-        const extraStream = await captureMicrophone(extraId, mediaDevices);
-        const sourceId = nextSourceId("mic");
-        namedStreams.push({ id: sourceId, stream: extraStream });
-        activeList.push({
-          id: sourceId,
-          kind: "mic",
-          label: resolveDeviceLabel(extraId),
-          deviceId: extraId,
-          direction: "shared",
-        });
-      } catch {
-        failedExtraMics.push(resolveDeviceLabel(extraId));
-      }
+    for (const staged of stagedEntries) {
+      const entry = stagedTabStreamsRef.current.get(staged.id);
+      if (!entry) continue;
+      entry.cleanupEnded();
+      stagedTabStreamsRef.current.delete(staged.id);
+      namedStreams.push({ id: staged.id, stream: entry.stream });
+      activeList.push({
+        id: staged.id,
+        kind: "tab",
+        label: staged.label,
+        direction: "shared",
+      });
+    }
+    if (stagedEntries.length > 0) {
+      setStagedTabSources([]);
+      setCaptureTabOnStart(false);
     }
 
     try {
@@ -1010,11 +1112,11 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         buildPipelineCallbacks("shared"),
       );
       setActiveSources(activeList);
-      if (failedExtraMics.length > 0) {
+      if (failedMics.length > 0) {
         setNotice({
           tone: "warning",
-          title: "一部の追加マイクを開始できませんでした",
-          description: `${failedExtraMics.join("・")} を除いた ${activeList.length} 件の入力で翻訳を開始しました。`,
+          title: "一部のマイクを開始できませんでした",
+          description: `${failedMics.join("・")} を除いた ${activeList.length} 件の入力で翻訳を開始しました。`,
           canRetry: false,
         });
       }
@@ -1041,7 +1143,6 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
     await startActiveTranslationClients();
   }, [
-    audioSource,
     buildPipelineCallbacks,
     contextValidation.isOverLimit,
     contextValidation.maxChars,
@@ -1058,10 +1159,66 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     stopSessionInternal,
   ]);
 
+  const updateAudioSource = useCallback((next: AudioSourceType) => {
+    setAudioSource(next);
+    setCaptureTabOnStart(next === "tab");
+  }, []);
+
+  const toggleDefaultMic = useCallback((enabled: boolean) => {
+    micSelectionTouchedRef.current = true;
+    setUseDefaultMic(enabled);
+    if (!enabled) {
+      setSelectedMicIds([]);
+    }
+  }, []);
+
+  const stageTabSource = useCallback(async () => {
+    if (!options.canOperate) return;
+    const mediaDevices = resolveMediaDevices();
+    try {
+      const stream = await captureTabAudio(mediaDevices);
+      const id = nextSourceId("staged-tab");
+      stagedTabSeqRef.current += 1;
+      const label = `タブ音声 ${stagedTabSeqRef.current}`;
+      const audioTracks = stream.getAudioTracks();
+      const onEnded = () => {
+        removeStagedTabSource(id);
+      };
+      for (const track of audioTracks) {
+        track.addEventListener("ended", onEnded, { once: true });
+      }
+      const cleanupEnded = () => {
+        for (const track of audioTracks) {
+          track.removeEventListener("ended", onEnded);
+        }
+      };
+      stagedTabStreamsRef.current.set(id, { stream, cleanupEnded });
+      setStagedTabSources((current) => [...current, { id, label }]);
+      setCaptureTabOnStart(false);
+      setNotice(null);
+    } catch (error) {
+      const description =
+        error instanceof AudioCaptureError
+          ? error.message
+          : "他タブ音声の取得を開始できませんでした。";
+      setNotice({
+        tone: "danger",
+        title: "他タブ音声を取得できません",
+        description,
+        canRetry: false,
+      });
+    }
+  }, [nextSourceId, options.canOperate, removeStagedTabSource, resolveMediaDevices]);
+
   const toggleAdditionalMic = useCallback((deviceId: string) => {
-    setAdditionalMicIds((current) =>
-      current.includes(deviceId) ? current.filter((id) => id !== deviceId) : [...current, deviceId],
-    );
+    micSelectionTouchedRef.current = true;
+    setSelectedMicIds((current) => {
+      const next = current.includes(deviceId)
+        ? current.filter((id) => id !== deviceId)
+        : [...current, deviceId];
+      setUseDefaultMic(next.length > 0);
+      return next;
+    });
   }, []);
 
   const addLiveMicSource = useCallback(
@@ -1195,6 +1352,24 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       setActiveSources((current) => current.filter((item) => item.id !== sourceId));
     },
     [stopSessionInternal],
+  );
+
+  const toggleMicSelection = useCallback(
+    (deviceId: string) => {
+      if (pipelineRef.current || secondaryPipelineRef.current) {
+        const activeMatch = activeSourcesRef.current.find(
+          (item) => item.kind === "mic" && item.deviceId === deviceId && item.direction !== "toB",
+        );
+        if (activeMatch) {
+          removeLiveSource(activeMatch.id);
+        } else {
+          void addLiveMicSource(deviceId, "shared");
+        }
+        return;
+      }
+      toggleAdditionalMic(deviceId);
+    },
+    [addLiveMicSource, removeLiveSource, toggleAdditionalMic],
   );
 
   startSessionRef.current = startSession;
@@ -1374,10 +1549,19 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   return {
     hydrated,
     audioSource,
-    setAudioSource,
+    setAudioSource: updateAudioSource,
     devices,
     selectedDeviceId,
     setSelectedDeviceId,
+    selectedMicIds,
+    useDefaultMic,
+    toggleMicSelection,
+    toggleDefaultMic,
+    stagedTabSources,
+    captureTabOnStart,
+    setCaptureTabOnStart,
+    stageTabSource,
+    removeStagedTabSource,
     additionalMicIds,
     toggleAdditionalMic,
     activeSources,

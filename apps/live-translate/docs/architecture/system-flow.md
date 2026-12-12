@@ -57,7 +57,8 @@ sequenceDiagram
   - **共通入力（自動切替）**: 1 本の入力音声を両方向へ送りつつ、一方のセッションが翻訳を開始・確定すると（`autoPauseOppositeDirection: true` 時）反対方向への音声転送を自動で休止し、沈黙や `turnComplete`、または未翻訳原文の蓄積時にプレロール付きで逆方向を復帰します。
   - **方向別に入力を分ける (`split`)**: 「`言語A` へ翻訳する入力」と「`言語B` へ翻訳する入力」それぞれに個別のマイクまたは他タブ音声を割り当て、2 つの独立した `AudioWorklet` パイプラインと独立 VAD ゲートから各セッションへ分離送信します（物理分離のため片側自動休止は無効化）。
 - **複数マイク・他タブの同時入力（Web Audio ミキサー）**:
-  - `startAudioWorkletPipeline` が複数 `MediaStreamAudioSourceNode` を同一の `AudioWorkletNode` 入力へ接続・加算ミックスし、開始前の複数マイク選択やセッション中の他タブ音声・マイクのライブ追加／個別切断に対応します。一部ソースが切断されても残りの入力があればセッションを継続します。
+  - ヘッダー左上の「マイク入力」「他タブ音声」メニューから、開始前・稼働中を問わず複数のマイクチェック選択および複数タブ音声の事前追加／個別解除を行えます。
+  - `startAudioWorkletPipeline` が複数 `MediaStreamAudioSourceNode` を同一の `AudioWorkletNode` 入力へ接続・加算ミックスし、一部ソースが切断されても残りの入力があればセッションを継続します。
 - **別端末共有 (`SubtitleRoom` Durable Object + `/watch/:roomId`)**:
   - 設定シートの「別端末共有」タブで配信を開始すると、`POST /api/rooms` が一時 `roomId` と配信者トークンを発行し、コントローラーが `WebSocketRoomPublisher` 経由で差分を中継します。
   - 会場プロジェクター（`?mode=projector`）・登壇者モニター（`?mode=speaker`）・聴講者スマホ（`?mode=attendee`）それぞれの既定表示言語を独立設定でき、閲覧者端末側でも任意に表示言語と文字サイズを切り替えられます。`SubtitleRoom` は WebSocket Hibernation 対応かつ永続 DB を持たず、共有終了または 2 時間の無通信で `storage.deleteAll()` により完全消去されます。

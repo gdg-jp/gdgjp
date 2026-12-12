@@ -67,6 +67,22 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         devices={session.devices}
         selectedDeviceId={session.selectedDeviceId}
         onSelectedDeviceChange={session.setSelectedDeviceId}
+        selectedMicIds={session.selectedMicIds}
+        useDefaultMic={session.useDefaultMic}
+        onToggleMicSelection={session.toggleMicSelection}
+        onToggleDefaultMic={session.toggleDefaultMic}
+        stagedTabSources={session.stagedTabSources}
+        captureTabOnStart={session.captureTabOnStart}
+        onCaptureTabOnStartChange={session.setCaptureTabOnStart}
+        onStageTabSource={() => {
+          void session.stageTabSource();
+        }}
+        onRemoveStagedTabSource={session.removeStagedTabSource}
+        activeSources={session.activeSources}
+        onAddLiveTabSource={() => {
+          void session.addLiveTabSource("shared");
+        }}
+        onRemoveLiveSource={session.removeLiveSource}
         targetLanguageCode={session.targetLanguageCode}
         onTargetLanguageChange={session.updateTargetLanguage}
         inputLevel={session.inputLevel}
@@ -159,9 +175,16 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         tabSupported={session.tabSupported}
         devices={session.devices}
         selectedDeviceId={session.selectedDeviceId}
+        selectedMicIds={session.selectedMicIds}
         additionalMicIds={session.additionalMicIds}
+        stagedTabSources={session.stagedTabSources}
         activeSources={session.activeSources}
+        onToggleMicSelection={session.toggleMicSelection}
         onToggleAdditionalMic={session.toggleAdditionalMic}
+        onStageTabSource={() => {
+          void session.stageTabSource();
+        }}
+        onRemoveStagedTabSource={session.removeStagedTabSource}
         onAddLiveMicSource={(deviceId, direction) => {
           void session.addLiveMicSource(deviceId, direction);
         }}

@@ -102,6 +102,22 @@ function Harness({
           devices={session.devices}
           selectedDeviceId={session.selectedDeviceId}
           onSelectedDeviceChange={session.setSelectedDeviceId}
+          selectedMicIds={session.selectedMicIds}
+          useDefaultMic={session.useDefaultMic}
+          onToggleMicSelection={session.toggleMicSelection}
+          onToggleDefaultMic={session.toggleDefaultMic}
+          stagedTabSources={session.stagedTabSources}
+          captureTabOnStart={session.captureTabOnStart}
+          onCaptureTabOnStartChange={session.setCaptureTabOnStart}
+          onStageTabSource={() => {
+            void session.stageTabSource();
+          }}
+          onRemoveStagedTabSource={session.removeStagedTabSource}
+          activeSources={session.activeSources}
+          onAddLiveTabSource={() => {
+            void session.addLiveTabSource("shared");
+          }}
+          onRemoveLiveSource={session.removeLiveSource}
           targetLanguageCode={session.targetLanguageCode}
           onTargetLanguageChange={session.updateTargetLanguage}
           inputLevel={session.inputLevel}
@@ -188,9 +204,16 @@ function Harness({
           tabSupported={session.tabSupported}
           devices={session.devices}
           selectedDeviceId={session.selectedDeviceId}
+          selectedMicIds={session.selectedMicIds}
           additionalMicIds={session.additionalMicIds}
+          stagedTabSources={session.stagedTabSources}
           activeSources={session.activeSources}
+          onToggleMicSelection={session.toggleMicSelection}
           onToggleAdditionalMic={session.toggleAdditionalMic}
+          onStageTabSource={() => {
+            void session.stageTabSource();
+          }}
+          onRemoveStagedTabSource={session.removeStagedTabSource}
           onAddLiveMicSource={(deviceId, direction) => {
             void session.addLiveMicSource(deviceId, direction);
           }}
@@ -730,12 +753,21 @@ describe("translator UI integration", () => {
     });
 
     const extraMicSwitch = document.body.querySelector(
-      'button[aria-label="追加マイク Mic 2 を同時に使用"]',
+      'button[aria-label="マイク Mic 2 を同時に使用"]',
     ) as HTMLButtonElement | null;
     expect(extraMicSwitch).toBeTruthy();
     await act(async () => {
       extraMicSwitch?.click();
     });
+
+    const stageTabBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("他タブ音声を追加"),
+    );
+    await act(async () => {
+      stageTabBtn?.click();
+    });
+    expect(mediaDevices.getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("タブ音声 1");
 
     const closeBtn = Array.from(document.body.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "閉じる",
@@ -752,19 +784,11 @@ describe("translator UI integration", () => {
     });
 
     expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain("複数入力 (2)");
+    expect(container.textContent).toContain("複数入力 (3)");
 
     await act(async () => {
       settingsBtn?.click();
     });
-    const addTabBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("他タブ音声を追加"),
-    );
-    await act(async () => {
-      addTabBtn?.click();
-    });
-
-    expect(mediaDevices.getDisplayMedia).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("稼働中: 3 件");
 
     const stopBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
