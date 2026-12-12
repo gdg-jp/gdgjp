@@ -246,6 +246,11 @@ jobs:
               pnpm --filter @gdgjp/meet build
               pnpm --filter @gdgjp/meet run deploy
               pnpm --filter @gdgjp/meet migrate:remote
+          - name: Build and deploy qr
+            if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'qr')
+            run: |
+              pnpm --filter @gdgjp/qr build
+              pnpm --filter @gdgjp/qr run deploy
           - name: Build and deploy website
             if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'website')
             run: |

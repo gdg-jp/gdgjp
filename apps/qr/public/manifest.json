@@ -1,0 +1,17 @@
+{
+  "name": "GDG Japan QR — Material 3 QR Generator",
+  "short_name": "GDG QR",
+  "description": "Material Design 3 Expressive スタイルの Wi-Fi 共有・URL QR コードジェネレーター",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f9ff",
+  "theme_color": "#1b6ef3",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
