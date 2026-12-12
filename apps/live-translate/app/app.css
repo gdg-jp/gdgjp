@@ -373,8 +373,8 @@
 }
 
 .lt-subtitle-source {
-  font-size: max(16px, calc(var(--subtitle-font-size, 32px) * 0.78));
-  line-height: 1.45;
+  font-size: var(--subtitle-font-size, 32px);
+  line-height: 1.4;
   color: var(--gdg-muted);
 }
 
