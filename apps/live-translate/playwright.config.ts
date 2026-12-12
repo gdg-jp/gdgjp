@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = process.env.CI ? 6194 : 5194;
+const PORT = process.env.CI ? 6195 : 5195;
 const BASE_URL = `http://localhost:${PORT}`;
 
 export default defineConfig({

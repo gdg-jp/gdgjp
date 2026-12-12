@@ -149,5 +149,7 @@ jobs:
             -f environment_url="https://accounts.${label}.gdgs.jp" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
           if [ -n "$PR" ] && [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Staging \`${SLOT}\` deploy of ${REF::12}: **${RESULT}**. Accounts: https://accounts.${label}.gdgs.jp · [run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            { node scripts/staging/staging.mjs hosts --slot "$SLOT" || true; } \
+              | node scripts/staging/comment.mjs deploy > "$RUNNER_TEMP/comment.md"
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
           fi

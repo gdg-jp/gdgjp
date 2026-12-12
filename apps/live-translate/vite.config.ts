@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig(({ command }) => ({
   build: { reportCompressedSize: false, target: ["edge88", "firefox78", "chrome87", "safari14"] },
-  server: { port: 5194, strictPort: true },
+  server: { port: 5195, strictPort: true },
   plugins: [
     cloudflare({
       configPath: process.env.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH,

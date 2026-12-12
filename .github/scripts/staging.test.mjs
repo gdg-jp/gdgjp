@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { applicationBody } from "../../scripts/staging/access.mjs";
+import { deployComment, forkComment, parseHosts } from "../../scripts/staging/comment.mjs";
 import {
   classifySchema,
   composeImport,
@@ -31,7 +32,7 @@ import {
   withoutWorkerTargets,
   workerTargets,
 } from "../../scripts/staging/lib.mjs";
-import { selectTargets } from "../../scripts/staging/select.mjs";
+import { forkRejection, selectTargets } from "../../scripts/staging/select.mjs";
 import {
   RELYING_PARTY_APPS,
   declaredSecretNames,
@@ -360,6 +361,48 @@ test("a deploy label claims its slot for the PR head", () => {
     }),
     [],
   );
+});
+
+test("a deploy label on a fork PR is reported instead of deployed", () => {
+  const labeled = { event: "pull_request", action: "labeled", label: "E-deploy-stg2", repo };
+  assert.equal(forkRejection({ ...labeled, headRepo: "someone/fork" }), "stg-2");
+  assert.equal(forkRejection({ ...labeled, headRepo: repo }), "");
+  assert.equal(forkRejection({ ...labeled, label: "bug", headRepo: "someone/fork" }), "");
+  assert.equal(forkRejection({ ...labeled, action: "closed", headRepo: "someone/fork" }), "");
+  const body = forkComment({ slot: "stg-2", headRepo: "someone/fork", repo });
+  assert.match(body, /`stg-2` にデプロイしませんでした/);
+  assert.match(body, /someone\/fork/);
+});
+
+test("deploy comments lead with the result and fold the app URLs", () => {
+  const hosts = parseHosts(
+    "noise\naccounts https://accounts.stg2.gdgs.jp\nqr https://qr.stg2.gdgs.jp\n",
+  );
+  assert.deepEqual(hosts, [
+    { app: "accounts", url: "https://accounts.stg2.gdgs.jp" },
+    { app: "qr", url: "https://qr.stg2.gdgs.jp" },
+  ]);
+  const input = {
+    slot: "stg-2",
+    sha: "f1ecee7b826930a94a83e30603848e7768d482fe",
+    repo,
+    server: "https://github.com",
+    runId: "42",
+    hosts,
+  };
+  const ok = deployComment({ ...input, result: "success" });
+  assert.match(ok, /^### ✅ Staging `stg-2` にデプロイしました\n/);
+  assert.match(ok, /\[`f1ecee7`\]\(https:\/\/github.com\/gdg-jp\/gdgjp\/commit\/f1ecee7b/);
+  assert.match(ok, /\| accounts \| https:\/\/accounts.stg2.gdgs.jp \|/);
+  assert.match(
+    ok,
+    /<summary>アプリの URL（1 件）<\/summary>[\s\S]*\| qr \| https:\/\/qr.stg2.gdgs.jp \|/,
+  );
+  assert.doesNotMatch(ok, /Playwright/);
+  const failed = deployComment({ ...input, result: "failure", hosts: [] });
+  assert.match(failed, /^### ❌ Staging `stg-2` へのデプロイに失敗しました/);
+  assert.match(failed, /Playwright/);
+  assert.doesNotMatch(failed, /<details>/);
 });
 
 test("slots return to main when their PR closes and follow main while idle", () => {

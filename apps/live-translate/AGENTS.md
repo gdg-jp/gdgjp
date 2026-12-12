@@ -21,7 +21,7 @@
 
 ```sh
 pnpm --filter @gdgjp/live-translate migrate:local
-pnpm --filter @gdgjp/live-translate dev           # http://localhost:5194
+pnpm --filter @gdgjp/live-translate dev           # http://localhost:5195
 pnpm --filter @gdgjp/live-translate typecheck
 pnpm --filter @gdgjp/live-translate test
 pnpm --filter @gdgjp/live-translate build

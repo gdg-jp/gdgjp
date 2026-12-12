@@ -74,6 +74,7 @@ test("propagates gdg-lib changes to every dependent application", () => {
     "@gdgjp/pr",
     "@gdgjp/meet",
     "@gdgjp/live-translate",
+    "@gdgjp/qr",
     "@gdgjp/website",
     "@gdgjp/gdg-lib",
   ]);
@@ -96,6 +97,7 @@ test("propagates gdg-lib changes to every dependent application", () => {
       "pr",
       "meet",
       "live-translate",
+      "qr",
       "website",
     ],
   );
@@ -104,9 +106,9 @@ test("propagates gdg-lib changes to every dependent application", () => {
 test("fans common configuration changes out to every target", () => {
   const result = classifyChanges(["pnpm-lock.yaml"]);
 
-  assert.equal(result.ci.length, 26);
-  assert.equal(result.build.length, 24);
-  assert.equal(result.deploy.length, 22);
+  assert.equal(result.ci.length, 27);
+  assert.equal(result.build.length, 25);
+  assert.equal(result.deploy.length, 23);
   assert.equal(result.openapi, true);
 });
 
@@ -116,13 +118,13 @@ test("treats workflow and detector changes as global for their consumers", () =>
   const detector = classifyChanges([".github/scripts/changed-workspaces.mjs"]);
   const action = classifyChanges([".github/actions/playwright-fonts/action.yml"]);
 
-  assert.equal(ci.ci.length, 26);
+  assert.equal(ci.ci.length, 27);
   assert.equal(ci.deploy.length, 0);
   assert.equal(deploy.ci.length, 0);
-  assert.equal(deploy.deploy.length, 22);
-  assert.equal(detector.ci.length, 26);
-  assert.equal(detector.deploy.length, 22);
-  assert.equal(action.ci.length, 26);
+  assert.equal(deploy.deploy.length, 23);
+  assert.equal(detector.ci.length, 27);
+  assert.equal(detector.deploy.length, 23);
+  assert.equal(action.ci.length, 27);
   assert.equal(action.deploy.length, 0);
 });
 
@@ -161,8 +163,8 @@ test("manual execution selects every CI and deploy target", () => {
   const result = classifyChanges([], { forceAll: true });
 
   assert.equal(result.full, true);
-  assert.equal(result.ci.length, 26);
-  assert.equal(result.deploy.length, 22);
+  assert.equal(result.ci.length, 27);
+  assert.equal(result.deploy.length, 23);
   assert.equal(result.lint, true);
   assert.equal(result.cli, true);
 });

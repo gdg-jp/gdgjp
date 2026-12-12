@@ -22,6 +22,7 @@ export const PREVIEW_APPS = [
   "roulette",
   "meet",
   "live-translate",
+  "qr",
 ];
 export const SUBMODULES = [
   { path: "packages/design-system", url: "https://github.com/gdg-jp/design-system.git" },

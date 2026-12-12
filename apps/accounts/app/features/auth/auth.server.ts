@@ -253,11 +253,29 @@ function buildAuth(env: Env) {
           ...(grants(scopes, CHAPTERS_SCOPE) ? await chapterClaims(env.DB, user.id, user) : {}),
           ...(await clientClaim(env.DB, jwt)),
         }),
-        customIdTokenClaims: async ({ user, scopes }) =>
-          grants(scopes, CHAPTERS_SCOPE) ? chapterClaims(env.DB, user.id, user) : {},
+        customIdTokenClaims: async ({ user, scopes }) => ({
+          ...standardClaimsForIdToken(user, scopes),
+          ...(grants(scopes, CHAPTERS_SCOPE) ? await chapterClaims(env.DB, user.id, user) : {}),
+        }),
       }),
     ],
   });
+}
+
+function standardClaimsForIdToken(
+  user: Record<string, unknown>,
+  scopes: readonly string[],
+): Record<string, unknown> {
+  const claims: Record<string, unknown> = {};
+  if (grants(scopes, "email") && typeof user.email === "string") {
+    claims.email = user.email;
+    claims.email_verified = user.emailVerified === true;
+  }
+  if (grants(scopes, "profile")) {
+    if (typeof user.name === "string") claims.name = user.name;
+    if (typeof user.image === "string") claims.picture = user.image;
+  }
+  return claims;
 }
 
 async function chapterClaims(

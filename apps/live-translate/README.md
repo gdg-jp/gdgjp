@@ -17,13 +17,13 @@ React Router v7 SSR on Cloudflare Workers（Worker 名 `gdgjp-live-translate`、
 ```sh
 cp apps/live-translate/.dev.vars.example apps/live-translate/.dev.vars
 pnpm --filter @gdgjp/live-translate migrate:local
-pnpm --filter @gdgjp/live-translate dev     # http://localhost:5194
+pnpm --filter @gdgjp/live-translate dev     # http://localhost:5195
 pnpm --filter @gdgjp/live-translate test
 pnpm --filter @gdgjp/live-translate test:e2e
 ```
 
 ローカル開発では `/dev/login` で擬似サインインできます（`APP_URL` が loopback 以外の本番では 404）。
 
-- Organizer 権限での確認: `http://localhost:5194/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/`
-- Member 権限（操作制限状態）の確認: `http://localhost:5194/dev/login?as=member1&chapter=1:tokyo:member&return_to=/`
-- チャプター未所属の確認: `http://localhost:5194/dev/login?as=guest1&chapter=none&return_to=/no-chapter`
+- Organizer 権限での確認: `http://localhost:5195/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/`
+- Member 権限（操作制限状態）の確認: `http://localhost:5195/dev/login?as=member1&chapter=1:tokyo:member&return_to=/`
+- チャプター未所属の確認: `http://localhost:5195/dev/login?as=guest1&chapter=none&return_to=/no-chapter`

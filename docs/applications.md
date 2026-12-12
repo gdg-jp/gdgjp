@@ -87,6 +87,10 @@ Applications live in `apps/` and shared libraries in `packages/`. Workspace glob
   Workers and an `apps/accounts/` relying party; D1 (`DB`) holds only auth tables (`user`,
   `oidc_session`) and `ACCOUNTS` service binding authorizes organizers to mint short-lived Gemini
   ephemeral tokens via `POST /api/auth/ephemeral-token` (`apps/live-translate/docs/`).
+- `apps/qr/` is the URL and Wi-Fi QR code generator with an optional Material Design 3 Expressive
+  style (`qr.gdgs.jp`): React Router v7 SSR on Cloudflare Workers with no login, no D1 database,
+  and client-side QR rendering, PNG/SVG export, printable cards, and `?text=` deep-linking from
+  `apps/tinyurl/`.
 - `apps/agent/` is the knowledge-platform front door for Discord and Google Chat
   (`agent.gdgs.jp`, v2 Stage 05): a plain Cloudflare Worker (D1, KV, one `PendingSweeper`
   Durable Object, `WIKI` service binding) that verifies webhooks, links chat accounts to GDG
