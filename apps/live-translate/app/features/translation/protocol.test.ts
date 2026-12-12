@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAudioStreamEndMessage,
   buildRealtimeAudioMessage,
   buildSetupMessage,
   buildWebSocketUrl,
@@ -66,6 +67,12 @@ describe("gemini live protocol helpers", () => {
           mimeType: "audio/pcm;rate=16000",
           data: "AAAA",
         },
+      },
+    });
+
+    expect(buildAudioStreamEndMessage()).toEqual({
+      realtimeInput: {
+        audioStreamEnd: true,
       },
     });
 

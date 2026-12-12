@@ -12,25 +12,38 @@ import {
   listAudioInputDevices,
   startAudioWorkletPipeline,
 } from "~/features/audio/capture";
+import { VadGate } from "~/features/audio/vad";
 import { INITIAL_SUBTITLE_STATE, subtitleReducer } from "~/features/subtitles/state";
 import {
   clampFontSizePx,
+  getAudienceDisplaySettingsSnapshot,
+  getBidirectionalSettingsSnapshot,
   getContextPresetSnapshot,
   getDisplaySettingsSnapshot,
+  getServerAudienceDisplaySettingsSnapshot,
+  getServerBidirectionalSettingsSnapshot,
   getServerContextPresetSnapshot,
   getServerDisplaySettingsSnapshot,
   getServerTargetLanguageSnapshot,
+  getServerVadSettingsSnapshot,
   getTargetLanguageSnapshot,
+  getVadSettingsSnapshot,
+  saveAudienceDisplaySettings,
+  saveBidirectionalSettings,
   saveContextPreset,
   saveDisplaySettings,
   saveTargetLanguage,
+  saveVadSettings,
   subscribeStorage,
 } from "~/features/subtitles/storage";
 import {
+  type AudienceDisplaySettings,
   type AudioSourceType,
+  type BidirectionalSettings,
   type ContextPreset,
   type DisplaySettings,
   EMPTY_CONTEXT_PRESET,
+  type VadSettings,
 } from "~/features/subtitles/types";
 import { EphemeralTokenAuthProvider } from "~/features/translation/auth-provider";
 import {
@@ -41,15 +54,27 @@ import {
 } from "~/features/translation/client";
 import { validateContextPreset } from "~/features/translation/context";
 import {
+  type ActiveTranslationDirection,
+  type DualDirectionTranscriptionEvent,
+  DualDirectionTranslationManager,
+} from "~/features/translation/dual-session";
+import {
   type SubtitleSyncState,
   type SubtitleTransport,
+  type SubtitleTransportMessage,
   createDefaultSubtitleTransport,
 } from "~/features/transport/transport";
+import {
+  type RoomConnectionStatus,
+  WebSocketRoomPublisher,
+  buildRoomWebSocketUrl,
+} from "~/features/transport/websocket-transport";
 
 export interface UseTranslatorSessionOptions {
   canOperate: boolean;
   mediaDevices?: MediaDevicesLike | null;
   translationClient?: TranslationClient;
+  secondaryTranslationClient?: TranslationClient;
   subtitleTransport?: SubtitleTransport;
   workletUrl?: string;
 }
@@ -60,6 +85,28 @@ export interface SessionNotice {
   description: string;
   canRetry: boolean;
 }
+
+export interface RoomShareState {
+  active: boolean;
+  roomId: string | null;
+  status: RoomConnectionStatus;
+  viewerCount: number;
+  watchUrl: string;
+  speakerUrl: string;
+  projectorUrl: string;
+  error: string | null;
+}
+
+const INITIAL_ROOM_SHARE_STATE: RoomShareState = {
+  active: false,
+  roomId: null,
+  status: "idle",
+  viewerCount: 0,
+  watchUrl: "",
+  speakerUrl: "",
+  projectorUrl: "",
+  error: null,
+};
 
 export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const hydrated = useHydrated();
@@ -78,6 +125,21 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     getContextPresetSnapshot,
     getServerContextPresetSnapshot,
   );
+  const vadSettings = useSyncExternalStore(
+    subscribeStorage,
+    getVadSettingsSnapshot,
+    getServerVadSettingsSnapshot,
+  );
+  const bidirectional = useSyncExternalStore(
+    subscribeStorage,
+    getBidirectionalSettingsSnapshot,
+    getServerBidirectionalSettingsSnapshot,
+  );
+  const audienceDisplay = useSyncExternalStore(
+    subscribeStorage,
+    getAudienceDisplaySettingsSnapshot,
+    getServerAudienceDisplaySettingsSnapshot,
+  );
 
   const [audioSource, setAudioSource] = useState<AudioSourceType>("mic");
   const [devices, setDevices] = useState<AudioInputDeviceOption[]>([]);
@@ -86,32 +148,67 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("idle");
   const [statusDetail, setStatusDetail] = useState<string | undefined>(undefined);
   const [inputLevel, setInputLevel] = useState(0);
+  const [vadSpeaking, setVadSpeaking] = useState(false);
+  const [isMonitoringLevel, setIsMonitoringLevel] = useState(false);
+  const [activeDirection, setActiveDirection] = useState<ActiveTranslationDirection>("both");
   const [notice, setNotice] = useState<SessionNotice | null>(null);
   const [appliedContextSnapshot, setAppliedContextSnapshot] = useState("");
   const [subtitleState, dispatchSubtitles] = useReducer(subtitleReducer, INITIAL_SUBTITLE_STATE);
+  const [roomShare, setRoomShare] = useState<RoomShareState>(INITIAL_ROOM_SHARE_STATE);
 
   const contextValidation = useMemo(() => validateContextPreset(contextPreset), [contextPreset]);
 
-  const client = useMemo(
+  const primaryClient = useMemo(
     () => options.translationClient ?? new GeminiLiveClient(new EphemeralTokenAuthProvider()),
     [options.translationClient],
+  );
+  const secondaryClient = useMemo(
+    () =>
+      options.secondaryTranslationClient ?? new GeminiLiveClient(new EphemeralTokenAuthProvider()),
+    [options.secondaryTranslationClient],
+  );
+  const dualManager = useMemo(
+    () => new DualDirectionTranslationManager(primaryClient, secondaryClient),
+    [primaryClient, secondaryClient],
   );
   const transport = useMemo(
     () => options.subtitleTransport ?? createDefaultSubtitleTransport(),
     [options.subtitleTransport],
   );
+  const vadGate = useMemo(() => new VadGate(getVadSettingsSnapshot()), []);
+
+  useValueChange(vadSettings, () => {
+    vadGate.updateSettings(vadSettings);
+  });
 
   const pipelineRef = useRef<AudioWorkletPipelineHandle | null>(null);
+  const monitorPipelineRef = useRef<AudioWorkletPipelineHandle | null>(null);
+  const roomPublisherRef = useRef<WebSocketRoomPublisher | null>(null);
+  const activeRoomIdRef = useRef<string | null>(null);
   const activeSourceRef = useRef<AudioSourceType>("mic");
-  const selectedDeviceIdRef = useRef<string>("");
+  const manualPausedRef = useRef(false);
+  const autoPausedRef = useRef(false);
+  const resumingFromAutoPauseRef = useRef(false);
+
+  const selectedDeviceIdRef = useRef<string>(selectedDeviceId);
   selectedDeviceIdRef.current = selectedDeviceId;
   const targetLanguageRef = useRef<string>(targetLanguageCode);
   targetLanguageRef.current = targetLanguageCode;
+  const vadSettingsRef = useRef<VadSettings>(vadSettings);
+  vadSettingsRef.current = vadSettings;
+  const bidirectionalRef = useRef<BidirectionalSettings>(bidirectional);
+  bidirectionalRef.current = bidirectional;
+  const audienceDisplayRef = useRef<AudienceDisplaySettings>(audienceDisplay);
+  audienceDisplayRef.current = audienceDisplay;
+  const connectionStatusRef = useRef<ConnectionStatus>(connectionStatus);
+  connectionStatusRef.current = connectionStatus;
 
   const isRunning =
     connectionStatus === "connecting" ||
     connectionStatus === "connected" ||
     connectionStatus === "reconnecting";
+  const isPaused = connectionStatus === "paused";
+  const hasActivePipeline = isRunning || isPaused;
 
   const isContextApplied = isRunning && appliedContextSnapshot.length > 0;
   const hasUnappliedContextChanges =
@@ -122,7 +219,19 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     settings: displaySettings,
     targetLanguageCode,
     isRunning,
+    connectionStatus,
+    bidirectional,
+    audienceDisplay,
+    activeDirection,
   });
+
+  const publishToAllTransports = useCallback(
+    (message: SubtitleTransportMessage) => {
+      transport.publish(message);
+      roomPublisherRef.current?.publish(message);
+    },
+    [transport],
+  );
 
   const resolveMediaDevices = useCallback((): MediaDevicesLike | null => {
     if (options.mediaDevices !== undefined) return options.mediaDevices;
@@ -132,14 +241,36 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     return null;
   }, [options.mediaDevices]);
 
+  const stopLevelMonitor = useCallback(async () => {
+    const monitor = monitorPipelineRef.current;
+    monitorPipelineRef.current = null;
+    setIsMonitoringLevel(false);
+    if (monitor) {
+      await monitor.stop();
+      setInputLevel(0);
+    }
+  }, []);
+
+  const stopClientsOnly = useCallback(() => {
+    dualManager.stop();
+    primaryClient.stop();
+    secondaryClient.stop();
+    vadGate.reset();
+    setVadSpeaking(false);
+    setActiveDirection("both");
+  }, [dualManager, primaryClient, secondaryClient, vadGate]);
+
   const stopSessionInternal = useCallback(
     async (nextNotice?: SessionNotice | null) => {
+      manualPausedRef.current = false;
+      autoPausedRef.current = false;
+      resumingFromAutoPauseRef.current = false;
       const pipeline = pipelineRef.current;
       pipelineRef.current = null;
       if (pipeline) {
         await pipeline.stop();
       }
-      client.stop();
+      stopClientsOnly();
       dispatchSubtitles({ type: "finalize-active" });
       setInputLevel(0);
       setConnectionStatus("idle");
@@ -149,8 +280,24 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         setNotice(nextNotice);
       }
     },
-    [client],
+    [stopClientsOnly],
   );
+
+  const stopRoomShare = useCallback(async () => {
+    const publisher = roomPublisherRef.current;
+    roomPublisherRef.current = null;
+    publisher?.close();
+    const roomId = activeRoomIdRef.current;
+    activeRoomIdRef.current = null;
+    setRoomShare(INITIAL_ROOM_SHARE_STATE);
+    if (roomId && typeof fetch !== "undefined") {
+      try {
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+          method: "DELETE",
+        });
+      } catch {}
+    }
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     const mediaDevices = resolveMediaDevices();
@@ -183,6 +330,8 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const latestRefreshDevices = useLatest(refreshDevices);
   const latestCleanup = useLatest(() => {
     void stopSessionInternal(null);
+    void stopLevelMonitor();
+    void stopRoomShare();
     transport.close();
   });
 
@@ -220,22 +369,43 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   }, [subtitleState.entries]);
 
   useValueChange(subtitleSyncSignature, () => {
-    transport.publish({
+    publishToAllTransports({
       type: "subtitle-sync",
       entries: subtitleState.entries,
     });
   });
 
-  useValueChange(isRunning, () => {
-    transport.publish({
+  useValueChange(connectionStatus, () => {
+    publishToAllTransports({
       type: "session-state",
-      isRunning,
+      isRunning:
+        connectionStatus === "connecting" ||
+        connectionStatus === "connected" ||
+        connectionStatus === "reconnecting",
+      connectionStatus,
     });
   });
 
-  const buildClientCallbacks = useCallback(
+  useValueChange(activeDirection, () => {
+    publishToAllTransports({
+      type: "active-direction",
+      direction: activeDirection,
+    });
+  });
+
+  const configSyncSignature = `${bidirectional.mode}:${bidirectional.languageA}:${bidirectional.languageB}:${bidirectional.autoPauseOppositeDirection}:${audienceDisplay.projectorView}:${audienceDisplay.attendeeDefaultView}:${audienceDisplay.speakerDefaultView}`;
+  useValueChange(configSyncSignature, () => {
+    publishToAllTransports({
+      type: "translation-config",
+      bidirectional,
+      audienceDisplay,
+    });
+  });
+
+  const buildOneWayCallbacks = useCallback(
     () => ({
       onStatusChange: (status: ConnectionStatus, detail?: string) => {
+        if (manualPausedRef.current || autoPausedRef.current) return;
         setConnectionStatus(status);
         setStatusDetail(detail);
       },
@@ -252,6 +422,8 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         if (activePipeline) {
           void activePipeline.stop();
         }
+        vadGate.reset();
+        setVadSpeaking(false);
         setInputLevel(0);
         setAppliedContextSnapshot("");
         setNotice({
@@ -262,11 +434,185 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         });
       },
     }),
-    [],
+    [vadGate],
   );
+
+  const buildDualCallbacks = useCallback(
+    () => ({
+      onStatusChange: (status: ConnectionStatus, detail?: string) => {
+        if (manualPausedRef.current || autoPausedRef.current) return;
+        setConnectionStatus(status);
+        setStatusDetail(detail);
+      },
+      onTranscription: (event: DualDirectionTranscriptionEvent) => {
+        dispatchSubtitles({
+          type: "delta",
+          delta: event.delta,
+          sourceLanguageCode: event.sourceLanguageCode,
+          targetLanguageCode: event.targetLanguageCode,
+        });
+      },
+      onActiveDirectionChange: (direction: ActiveTranslationDirection) => {
+        setActiveDirection(direction);
+      },
+      onError: (message: string) => {
+        const activePipeline = pipelineRef.current;
+        pipelineRef.current = null;
+        if (activePipeline) {
+          void activePipeline.stop();
+        }
+        vadGate.reset();
+        setVadSpeaking(false);
+        setInputLevel(0);
+        setAppliedContextSnapshot("");
+        setNotice({
+          tone: "danger",
+          title: "Gemini Live API 接続エラー",
+          description: message,
+          canRetry: true,
+        });
+      },
+    }),
+    [vadGate],
+  );
+
+  const startActiveTranslationClients = useCallback(async () => {
+    const systemInstruction = contextValidation.systemInstruction;
+    setAppliedContextSnapshot(systemInstruction);
+    const customVocabulary =
+      contextValidation.customVocabulary.length > 0
+        ? contextValidation.customVocabulary
+        : undefined;
+
+    if (bidirectionalRef.current.mode === "bidirectional") {
+      await dualManager.start({
+        languageA: bidirectionalRef.current.languageA,
+        languageB: bidirectionalRef.current.languageB,
+        autoPauseOppositeDirection: bidirectionalRef.current.autoPauseOppositeDirection,
+        systemInstruction: systemInstruction || undefined,
+        customVocabulary,
+        callbacks: buildDualCallbacks(),
+      });
+      return;
+    }
+
+    await primaryClient.start({
+      targetLanguageCode: targetLanguageRef.current,
+      echoTargetLanguage,
+      systemInstruction: systemInstruction || undefined,
+      customVocabulary,
+      callbacks: buildOneWayCallbacks(),
+    });
+  }, [
+    buildDualCallbacks,
+    buildOneWayCallbacks,
+    contextValidation.customVocabulary,
+    contextValidation.systemInstruction,
+    dualManager,
+    echoTargetLanguage,
+    primaryClient,
+  ]);
+
+  const pauseSessionInternal = useCallback(
+    (autoPaused: boolean) => {
+      if (
+        connectionStatusRef.current !== "connecting" &&
+        connectionStatusRef.current !== "connected" &&
+        connectionStatusRef.current !== "reconnecting"
+      ) {
+        return;
+      }
+      autoPausedRef.current = autoPaused;
+      manualPausedRef.current = !autoPaused;
+      stopClientsOnly();
+      dispatchSubtitles({ type: "finalize-active" });
+      setConnectionStatus("paused");
+      setStatusDetail(
+        autoPaused
+          ? "無音が続いたため自動一時停止中（発話で自動再開します）"
+          : "音声入力を維持したまま一時停止中",
+      );
+    },
+    [stopClientsOnly],
+  );
+
+  const pauseSession = useCallback(() => {
+    pauseSessionInternal(false);
+  }, [pauseSessionInternal]);
+
+  const startSessionRef = useRef<() => Promise<void>>(async () => {});
+
+  const resumeSession = useCallback(async () => {
+    if (!options.canOperate) return;
+    if (contextValidation.isOverLimit) {
+      setNotice({
+        tone: "danger",
+        title: "事前コンテキストの文字数上限を超えています",
+        description: `背景・用語設定を ${contextValidation.maxChars.toLocaleString()} 文字以内に調整してから再開してください。`,
+        canRetry: false,
+      });
+      return;
+    }
+    if (!pipelineRef.current) {
+      await startSessionRef.current();
+      return;
+    }
+    manualPausedRef.current = false;
+    autoPausedRef.current = false;
+    resumingFromAutoPauseRef.current = false;
+    vadGate.reset();
+    setNotice(null);
+    setConnectionStatus("connecting");
+    setStatusDetail(undefined);
+    await startActiveTranslationClients();
+  }, [
+    contextValidation.isOverLimit,
+    contextValidation.maxChars,
+    options.canOperate,
+    startActiveTranslationClients,
+    vadGate,
+  ]);
+
+  const resumeSessionRef = useRef(resumeSession);
+  resumeSessionRef.current = resumeSession;
 
   const micSupported = hydrated ? isMicrophoneCaptureSupported(resolveMediaDevices()) : true;
   const tabSupported = hydrated ? isTabAudioCaptureSupported(resolveMediaDevices()) : true;
+
+  const startLevelMonitor = useCallback(async () => {
+    if (pipelineRef.current || monitorPipelineRef.current) return;
+    const mediaDevices = resolveMediaDevices();
+    try {
+      const stream = await captureMicrophone(selectedDeviceId || undefined, mediaDevices);
+      void refreshDevices();
+      const monitor = await startAudioWorkletPipeline(
+        stream,
+        options.workletUrl ?? "/audio-processor.worklet.js",
+        {
+          onPcmChunk: () => {},
+          onLevel: (level) => {
+            setInputLevel(level);
+          },
+          onTrackEnded: () => {
+            void stopLevelMonitor();
+          },
+        },
+      );
+      monitorPipelineRef.current = monitor;
+      setIsMonitoringLevel(true);
+    } catch (error) {
+      const description =
+        error instanceof AudioCaptureError
+          ? error.message
+          : "マイク音量の確認を開始できませんでした。";
+      setNotice({
+        tone: "danger",
+        title: "マイク音声を取得できません",
+        description,
+        canRetry: false,
+      });
+    }
+  }, [options.workletUrl, refreshDevices, resolveMediaDevices, selectedDeviceId, stopLevelMonitor]);
 
   const startSession = useCallback(async () => {
     if (!options.canOperate) {
@@ -289,6 +635,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       return;
     }
 
+    await stopLevelMonitor();
     await stopSessionInternal(null);
     setNotice(null);
     activeSourceRef.current = audioSource;
@@ -319,8 +666,54 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         stream,
         options.workletUrl ?? "/audio-processor.worklet.js",
         {
-          onPcmChunk: (base64Pcm) => {
-            client.sendAudioChunk(base64Pcm);
+          onPcmChunk: (base64Pcm, rmsLevel) => {
+            const currentVad = vadSettingsRef.current;
+            const effectiveRms = typeof rmsLevel === "number" ? rmsLevel : currentVad.threshold;
+
+            if (connectionStatusRef.current === "paused") {
+              if (
+                autoPausedRef.current &&
+                !manualPausedRef.current &&
+                !resumingFromAutoPauseRef.current &&
+                effectiveRms >= currentVad.threshold
+              ) {
+                resumingFromAutoPauseRef.current = true;
+                void resumeSessionRef.current();
+              }
+              return;
+            }
+
+            if (
+              connectionStatusRef.current !== "connected" &&
+              connectionStatusRef.current !== "connecting"
+            ) {
+              return;
+            }
+
+            const result = vadGate.processChunk(base64Pcm, effectiveRms);
+            setVadSpeaking(result.isSpeaking);
+
+            const isDual = bidirectionalRef.current.mode === "bidirectional";
+            for (const chunk of result.chunksToSend) {
+              if (isDual) {
+                dualManager.sendAudioChunk(chunk);
+              } else {
+                primaryClient.sendAudioChunk(chunk);
+              }
+            }
+
+            if (result.sendAudioStreamEnd) {
+              if (isDual) {
+                dualManager.sendAudioStreamEnd();
+                dualManager.onSilence(vadGate.getRecentChunks());
+              } else {
+                primaryClient.sendAudioStreamEnd?.();
+              }
+            }
+
+            if (result.shouldAutoPause) {
+              pauseSessionInternal(true);
+            }
           },
           onLevel: (level) => {
             setInputLevel(level);
@@ -357,36 +750,26 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       return;
     }
 
-    const systemInstruction = contextValidation.systemInstruction;
-    setAppliedContextSnapshot(systemInstruction);
-
-    await client.start({
-      targetLanguageCode,
-      echoTargetLanguage,
-      systemInstruction: systemInstruction || undefined,
-      customVocabulary:
-        contextValidation.customVocabulary.length > 0
-          ? contextValidation.customVocabulary
-          : undefined,
-      callbacks: buildClientCallbacks(),
-    });
+    await startActiveTranslationClients();
   }, [
     audioSource,
-    buildClientCallbacks,
-    client,
-    contextValidation.customVocabulary,
     contextValidation.isOverLimit,
     contextValidation.maxChars,
-    contextValidation.systemInstruction,
-    echoTargetLanguage,
+    dualManager,
     options.canOperate,
     options.workletUrl,
+    pauseSessionInternal,
+    primaryClient,
     refreshDevices,
     resolveMediaDevices,
     selectedDeviceId,
+    startActiveTranslationClients,
+    stopLevelMonitor,
     stopSessionInternal,
-    targetLanguageCode,
+    vadGate,
   ]);
+
+  startSessionRef.current = startSession;
 
   const reconnectWithContext = useCallback(async () => {
     if (!options.canOperate || !isRunning || contextValidation.isOverLimit) {
@@ -394,29 +777,14 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     }
     setNotice(null);
     dispatchSubtitles({ type: "finalize-active" });
-    client.stop();
-    const systemInstruction = contextValidation.systemInstruction;
-    setAppliedContextSnapshot(systemInstruction);
-    await client.start({
-      targetLanguageCode,
-      echoTargetLanguage,
-      systemInstruction: systemInstruction || undefined,
-      customVocabulary:
-        contextValidation.customVocabulary.length > 0
-          ? contextValidation.customVocabulary
-          : undefined,
-      callbacks: buildClientCallbacks(),
-    });
+    stopClientsOnly();
+    await startActiveTranslationClients();
   }, [
-    buildClientCallbacks,
-    client,
-    contextValidation.customVocabulary,
     contextValidation.isOverLimit,
-    contextValidation.systemInstruction,
-    echoTargetLanguage,
     isRunning,
     options.canOperate,
-    targetLanguageCode,
+    startActiveTranslationClients,
+    stopClientsOnly,
   ]);
 
   const stopSession = useCallback(() => {
@@ -434,17 +802,59 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
             : displaySettings.fontSizePx,
       };
       saveDisplaySettings(next);
-      transport.publish({ type: "display-settings", settings: next });
+      publishToAllTransports({ type: "display-settings", settings: next });
     },
-    [displaySettings, transport],
+    [displaySettings, publishToAllTransports],
   );
 
   const updateTargetLanguage = useCallback(
     (code: string) => {
       saveTargetLanguage(code);
-      transport.publish({ type: "target-language", targetLanguageCode: code });
+      publishToAllTransports({ type: "target-language", targetLanguageCode: code });
     },
-    [transport],
+    [publishToAllTransports],
+  );
+
+  const updateVadSettings = useCallback(
+    (patch: Partial<VadSettings>) => {
+      saveVadSettings({
+        ...vadSettings,
+        ...patch,
+      });
+    },
+    [vadSettings],
+  );
+
+  const updateBidirectionalSettings = useCallback(
+    (patch: Partial<BidirectionalSettings>) => {
+      const next: BidirectionalSettings = {
+        ...bidirectional,
+        ...patch,
+      };
+      saveBidirectionalSettings(next);
+      publishToAllTransports({
+        type: "translation-config",
+        bidirectional: next,
+        audienceDisplay,
+      });
+    },
+    [audienceDisplay, bidirectional, publishToAllTransports],
+  );
+
+  const updateAudienceDisplaySettings = useCallback(
+    (patch: Partial<AudienceDisplaySettings>) => {
+      const next: AudienceDisplaySettings = {
+        ...audienceDisplay,
+        ...patch,
+      };
+      saveAudienceDisplaySettings(next);
+      publishToAllTransports({
+        type: "translation-config",
+        bidirectional,
+        audienceDisplay: next,
+      });
+    },
+    [audienceDisplay, bidirectional, publishToAllTransports],
   );
 
   const updateContextPreset = useCallback(
@@ -463,12 +873,75 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
 
   const clearSubtitles = useCallback(() => {
     dispatchSubtitles({ type: "clear" });
-    transport.publish({ type: "clear" });
-  }, [transport]);
+    publishToAllTransports({ type: "clear" });
+  }, [publishToAllTransports]);
 
   const dismissNotice = useCallback(() => {
     setNotice(null);
   }, []);
+
+  const startRoomShare = useCallback(async () => {
+    if (!options.canOperate || typeof window === "undefined") {
+      return;
+    }
+    await stopRoomShare();
+    setRoomShare({
+      ...INITIAL_ROOM_SHARE_STATE,
+      active: true,
+      status: "connecting",
+    });
+    try {
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: latestSyncState.current }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? "共有ルームを作成できませんでした。");
+      }
+      const { roomId, publisherToken } = (await response.json()) as {
+        roomId: string;
+        publisherToken: string;
+      };
+      const origin = window.location.origin;
+      const watchUrl = `${origin}/watch/${encodeURIComponent(roomId)}?mode=attendee`;
+      const speakerUrl = `${origin}/watch/${encodeURIComponent(roomId)}?mode=speaker`;
+      const projectorUrl = `${origin}/watch/${encodeURIComponent(roomId)}?mode=projector`;
+
+      activeRoomIdRef.current = roomId;
+      const publisher = new WebSocketRoomPublisher(
+        buildRoomWebSocketUrl(origin, roomId, "publisher"),
+        publisherToken,
+        {
+          onStatusChange: (status) => {
+            setRoomShare((current) => ({ ...current, status }));
+          },
+          onViewerCountChange: (viewerCount) => {
+            setRoomShare((current) => ({ ...current, viewerCount }));
+          },
+          onSyncRequest: () => latestSyncState.current,
+        },
+      );
+      roomPublisherRef.current = publisher;
+      setRoomShare({
+        active: true,
+        roomId,
+        status: "connecting",
+        viewerCount: 0,
+        watchUrl,
+        speakerUrl,
+        projectorUrl,
+        error: null,
+      });
+      publisher.start(latestSyncState.current);
+    } catch (error) {
+      setRoomShare({
+        ...INITIAL_ROOM_SHARE_STATE,
+        error: error instanceof Error ? error.message : "別端末共有の開始に失敗しました。",
+      });
+    }
+  }, [latestSyncState, options.canOperate, stopRoomShare]);
 
   return {
     hydrated,
@@ -483,6 +956,17 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     setEchoTargetLanguage,
     displaySettings,
     updateDisplaySettings,
+    vadSettings,
+    updateVadSettings,
+    vadSpeaking,
+    isMonitoringLevel,
+    startLevelMonitor,
+    stopLevelMonitor,
+    bidirectional,
+    updateBidirectionalSettings,
+    activeDirection,
+    audienceDisplay,
+    updateAudienceDisplaySettings,
     contextPreset,
     contextValidation,
     isContextApplied,
@@ -493,13 +977,20 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     connectionStatus,
     statusDetail,
     isRunning,
+    isPaused,
+    hasActivePipeline,
     inputLevel,
     notice,
     dismissNotice,
     subtitles: subtitleState.entries,
     micSupported,
     tabSupported,
+    roomShare,
+    startRoomShare,
+    stopRoomShare,
     startSession,
+    pauseSession,
+    resumeSession,
     stopSession,
     clearSubtitles,
     refreshDevices,

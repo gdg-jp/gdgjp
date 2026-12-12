@@ -1,18 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
   clampFontSizePx,
+  loadAudienceDisplaySettings,
+  loadBidirectionalSettings,
   loadContextPreset,
   loadDisplaySettings,
   loadTargetLanguage,
+  loadVadSettings,
+  saveAudienceDisplaySettings,
+  saveBidirectionalSettings,
   saveContextPreset,
   saveDisplaySettings,
   saveTargetLanguage,
+  saveVadSettings,
 } from "./storage";
 import {
+  DEFAULT_AUDIENCE_DISPLAY_SETTINGS,
+  DEFAULT_BIDIRECTIONAL_SETTINGS,
   DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_VAD_SETTINGS,
   EMPTY_CONTEXT_PRESET,
   MAX_FONT_SIZE_PX,
+  MAX_VAD_THRESHOLD,
   MIN_FONT_SIZE_PX,
+  MIN_VAD_THRESHOLD,
 } from "./types";
 
 function createMemoryStorage(): Storage {
@@ -91,5 +102,85 @@ describe("subtitle display settings storage", () => {
 
     storage.setItem("gdg-live-translate:context-preset", "{broken-json");
     expect(loadContextPreset(storage)).toEqual(EMPTY_CONTEXT_PRESET);
+  });
+
+  it("persists, clamps, and restores VAD, bidirectional, and audience display settings", () => {
+    const storage = createMemoryStorage();
+    expect(loadVadSettings(storage)).toEqual(DEFAULT_VAD_SETTINGS);
+    expect(loadBidirectionalSettings(storage)).toEqual(DEFAULT_BIDIRECTIONAL_SETTINGS);
+    expect(loadAudienceDisplaySettings(storage)).toEqual(DEFAULT_AUDIENCE_DISPLAY_SETTINGS);
+
+    saveVadSettings(
+      {
+        enabled: true,
+        threshold: 0.9,
+        silenceHoldMs: 20000,
+        preRollChunks: 99,
+        autoPauseMinutes: 120,
+      },
+      storage,
+    );
+    expect(loadVadSettings(storage)).toEqual({
+      enabled: true,
+      threshold: MAX_VAD_THRESHOLD,
+      silenceHoldMs: 10000,
+      preRollChunks: 15,
+      autoPauseMinutes: 60,
+    });
+
+    saveVadSettings(
+      {
+        enabled: false,
+        threshold: 0,
+        silenceHoldMs: 100,
+        preRollChunks: -1,
+        autoPauseMinutes: -5,
+      },
+      storage,
+    );
+    expect(loadVadSettings(storage)).toEqual({
+      enabled: false,
+      threshold: MIN_VAD_THRESHOLD,
+      silenceHoldMs: 500,
+      preRollChunks: 0,
+      autoPauseMinutes: 0,
+    });
+
+    saveBidirectionalSettings(
+      {
+        mode: "bidirectional",
+        languageA: "ja",
+        languageB: "ja",
+        autoPauseOppositeDirection: false,
+      },
+      storage,
+    );
+    expect(loadBidirectionalSettings(storage)).toEqual({
+      mode: "bidirectional",
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: false,
+    });
+
+    saveAudienceDisplaySettings(
+      {
+        projectorView: "lang-a",
+        attendeeDefaultView: "lang-b",
+        speakerDefaultView: "both",
+      },
+      storage,
+    );
+    expect(loadAudienceDisplaySettings(storage)).toEqual({
+      projectorView: "lang-a",
+      attendeeDefaultView: "lang-b",
+      speakerDefaultView: "both",
+    });
+
+    storage.setItem("gdg-live-translate:vad-settings", "not-json");
+    storage.setItem("gdg-live-translate:bidirectional-settings", "not-json");
+    storage.setItem("gdg-live-translate:audience-display-settings", "not-json");
+    expect(loadVadSettings(storage)).toEqual(DEFAULT_VAD_SETTINGS);
+    expect(loadBidirectionalSettings(storage)).toEqual(DEFAULT_BIDIRECTIONAL_SETTINGS);
+    expect(loadAudienceDisplaySettings(storage)).toEqual(DEFAULT_AUDIENCE_DISPLAY_SETTINGS);
   });
 });

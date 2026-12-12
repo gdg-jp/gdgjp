@@ -12,6 +12,7 @@ export type SubtitleAction =
       type: "delta";
       delta: TranscriptionDelta;
       targetLanguageCode: string;
+      sourceLanguageCode?: string;
       timestamp?: number;
     }
   | { type: "finalize-active" }
@@ -23,6 +24,11 @@ export interface ResolvedSubtitleView {
   sourceText: string;
   targetText: string;
   usedTargetFallback: boolean;
+}
+
+export interface BidirectionalLanguagePair {
+  languageA: string;
+  languageB: string;
 }
 
 export const INITIAL_SUBTITLE_STATE: SubtitleState = {
@@ -67,6 +73,32 @@ function shouldAutoSegment(sourceText: string, translatedText: string): boolean 
   return false;
 }
 
+export function resolveBidirectionalTexts(
+  entry: SubtitleEntry,
+  languageA: string,
+  languageB: string,
+): { textA: string; textB: string } {
+  const source = entry.sourceText.trim();
+  const translated = entry.translatedText.trim();
+
+  if (entry.targetLanguageCode === languageA) {
+    return {
+      textA: translated,
+      textB: source,
+    };
+  }
+  if (entry.targetLanguageCode === languageB) {
+    return {
+      textA: source,
+      textB: translated,
+    };
+  }
+  return {
+    textA: translated,
+    textB: source,
+  };
+}
+
 export function subtitleReducer(state: SubtitleState, action: SubtitleAction): SubtitleState {
   if (action.type === "clear") {
     return { entries: [], activeId: null, sequence: state.sequence };
@@ -83,11 +115,47 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
     };
   }
 
-  const { delta, targetLanguageCode } = action;
+  const { delta, targetLanguageCode, sourceLanguageCode } = action;
   const hasText = Boolean(delta.sourceText || delta.interimSourceText || delta.translatedText);
 
   if (!hasText && !delta.isFinal) {
     return state;
+  }
+
+  const activeEntry = state.activeId
+    ? state.entries.find((entry) => entry.id === state.activeId)
+    : undefined;
+
+  if (activeEntry && activeEntry.targetLanguageCode !== targetLanguageCode) {
+    const finalizedEntries = state.entries.map((entry) =>
+      entry.id === activeEntry.id ? { ...entry, isFinal: true } : entry,
+    );
+    if (!hasText) {
+      return {
+        ...state,
+        entries: finalizedEntries,
+        activeId: null,
+      };
+    }
+    const nextSequence = state.sequence + 1;
+    const id = `sub-${nextSequence}`;
+    const nextSource = delta.sourceText ?? delta.interimSourceText ?? "";
+    const nextTranslated = delta.translatedText ?? "";
+    const finalized = delta.isFinal || shouldAutoSegment(nextSource, nextTranslated);
+    const newEntry: SubtitleEntry = {
+      id,
+      timestamp: action.timestamp ?? Date.now(),
+      sourceText: nextSource,
+      translatedText: nextTranslated,
+      ...(sourceLanguageCode ? { sourceLanguageCode } : {}),
+      targetLanguageCode,
+      isFinal: finalized,
+    };
+    return {
+      entries: appendBounded(finalizedEntries, newEntry),
+      activeId: finalized ? null : id,
+      sequence: nextSequence,
+    };
   }
 
   if (!state.activeId) {
@@ -104,6 +172,7 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
       timestamp: action.timestamp ?? Date.now(),
       sourceText: nextSource,
       translatedText: nextTranslated,
+      ...(sourceLanguageCode ? { sourceLanguageCode } : {}),
       targetLanguageCode,
       isFinal: finalized,
     };
@@ -131,6 +200,7 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
       ...entry,
       sourceText: nextSource,
       translatedText: nextTranslated,
+      ...(sourceLanguageCode && !entry.sourceLanguageCode ? { sourceLanguageCode } : {}),
       isFinal: finalized ? true : entry.isFinal,
     };
   });
@@ -145,9 +215,45 @@ export function subtitleReducer(state: SubtitleState, action: SubtitleAction): S
 export function resolveSubtitleView(
   entry: SubtitleEntry,
   filterMode: DisplayFilterMode,
+  bidirectionalPair?: BidirectionalLanguagePair,
 ): ResolvedSubtitleView {
   const source = entry.sourceText.trim();
   const translated = entry.translatedText.trim();
+
+  if (filterMode === "lang-a-only" || filterMode === "lang-b-only") {
+    if (bidirectionalPair) {
+      const { textA, textB } = resolveBidirectionalTexts(
+        entry,
+        bidirectionalPair.languageA,
+        bidirectionalPair.languageB,
+      );
+      const selectedText = filterMode === "lang-a-only" ? textA : textB;
+      return {
+        showSource: false,
+        showTarget: selectedText.length > 0,
+        sourceText: "",
+        targetText: selectedText,
+        usedTargetFallback: false,
+      };
+    }
+    if (filterMode === "lang-a-only") {
+      const targetText = translated.length > 0 ? translated : source;
+      return {
+        showSource: false,
+        showTarget: targetText.length > 0,
+        sourceText: "",
+        targetText,
+        usedTargetFallback: translated.length === 0 && source.length > 0,
+      };
+    }
+    return {
+      showSource: false,
+      showTarget: source.length > 0,
+      sourceText: "",
+      targetText: source,
+      usedTargetFallback: false,
+    };
+  }
 
   if (filterMode === "source-only") {
     return {

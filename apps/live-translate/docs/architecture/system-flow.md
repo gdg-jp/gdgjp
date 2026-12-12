@@ -43,5 +43,18 @@ sequenceDiagram
 
 ## 3. P1 画面分離・コンテキスト反映フロー
 
-- **プロジェクター画面同期 (`/display`)**: コントローラー（`/`）と `/display` は `SubtitleTransport` インターフェース上の `BroadcastChannelTransport`（`gdg-live-translate:subtitles`）で接続されます。`/display` 開設時に `sync-request` を送信し、コントローラーが現在の字幕配列・表示設定・翻訳先言語・稼働状態を `state-snapshot` として返却します。文字サイズ変更は双方向に即時同期されます。
+- **プロジェクター画面同期 (`/display`)**: コントローラー（`/`）と `/display` は `SubtitleTransport` インターフェース上の `BroadcastChannelTransport`（`gdg-live-translate:subtitles`）で接続されます。`/display` 開設時に `sync-request` を送信し、コントローラーが現在の字幕配列・表示設定・翻訳先言語・稼働状態を `state-snapshot` として返却します。文字サイズ変更や画面ごとの既定表示プリセット（`audienceDisplay.projectorView`）も即時反映されます。
 - **事前コンテキスト反映と再接続**: `ContextDrawer` で入力された登壇タイトル・背景説明・専門用語メモは `localStorage` に保存され、`systemInstruction`（4,000 文字以内）および `customVocabulary`（最大 100 語）として `POST /api/auth/ephemeral-token` と Gemini `setup` メッセージに含まれます。セッション稼働中に編集した場合は音声入力パイプラインを維持したまま WebSocket セッションのみ再接続して反映します。
+
+## 4. 省コスト VAD・一時停止／再開・双方向 Q&A・別端末共有フロー
+
+- **無音時の音声送信抑制 (`VadGate`) と一時停止／再開**:
+  - `TranslationSettingsSheet`（「設定」ボタンから起動）でリアルタイム音量メーターを確認しながらしきい値・余韻時間・長時間無音時の自動一時停止を調整できます。
+  - 発話の語頭切れを防ぐため直近チャンクをプレロール保持（既定 5 チャンク = 500ms）し、無音余韻（既定 2.5 秒）経過後に `realtimeInput.audioStreamEnd: true` を送信してモデル側処理を休止させます。
+  - ヘッダーの「一時停止／再開」ボタンではマイク／他タブ共有の `MediaStream` と `AudioWorklet` を維持したまま Gemini WebSocket のみを切断／再接続するため、共有ダイアログを再操作せずに即座に再開できます。
+- **双方向（Q&A）モード (`DualDirectionTranslationManager`)**:
+  - 設定で `双方向（Q&A）` を選ぶと、`languageA`（既定 `ja`）と `languageB`（既定 `en`）の 2 本の `GeminiLiveClient`（ともに `echoTargetLanguage: false`）を並列管理します。
+  - 一方のセッションが翻訳を開始・確定すると（`autoPauseOppositeDirection: true` 時）反対方向への音声転送を自動で休止し、沈黙や `turnComplete`、または翻訳されないまま一定文字数（12文字以上）の原文が蓄積した際にプレロール付きで即座に逆方向を再稼働します。
+- **別端末共有 (`SubtitleRoom` Durable Object + `/watch/:roomId`)**:
+  - 設定シートの「別端末共有」タブで配信を開始すると、`POST /api/rooms` が一時 `roomId` と配信者トークンを発行し、コントローラーが `WebSocketRoomPublisher` 経由で差分を中継します。
+  - 会場プロジェクター（`?mode=projector`）・登壇者モニター（`?mode=speaker`）・聴講者スマホ（`?mode=attendee`）それぞれの既定表示言語を独立設定でき、閲覧者端末側でも任意に表示言語と文字サイズを切り替えられます。`SubtitleRoom` は WebSocket Hibernation 対応かつ永続 DB を持たず、共有終了または 2 時間の無通信で `storage.deleteAll()` により完全消去されます。

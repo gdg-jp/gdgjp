@@ -6,6 +6,10 @@ import { ControlHeader } from "~/features/translator/components/ControlHeader";
 import { DisplayControlBar } from "~/features/translator/components/DisplayControlBar";
 import { StatusBanner } from "~/features/translator/components/StatusBanner";
 import { SubtitleStream } from "~/features/translator/components/SubtitleStream";
+import {
+  type SettingsSheetTab,
+  TranslationSettingsSheet,
+} from "~/features/translator/components/TranslationSettingsSheet";
 import { useTranslatorSession } from "~/features/translator/use-translator-session";
 import type { Route } from "./+types/home";
 
@@ -30,6 +34,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
 export default function HomePage({ loaderData }: Route.ComponentProps) {
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsSheetTab>("vad");
   const session = useTranslatorSession({
     canOperate: loaderData.canOperate,
   });
@@ -38,6 +44,11 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
     if (typeof window !== "undefined") {
       window.open("/display", "_blank");
     }
+  };
+
+  const handleOpenSettings = (tab: SettingsSheetTab = "vad") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
   };
 
   return (
@@ -49,6 +60,8 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         connectionStatus={session.connectionStatus}
         statusDetail={session.statusDetail}
         isRunning={session.isRunning}
+        isPaused={session.isPaused}
+        hasActivePipeline={session.hasActivePipeline}
         audioSource={session.audioSource}
         onAudioSourceChange={session.setAudioSource}
         devices={session.devices}
@@ -56,9 +69,13 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         onSelectedDeviceChange={session.setSelectedDeviceId}
         targetLanguageCode={session.targetLanguageCode}
         onTargetLanguageChange={session.updateTargetLanguage}
-        echoTargetLanguage={session.echoTargetLanguage}
-        onEchoTargetLanguageChange={session.setEchoTargetLanguage}
         inputLevel={session.inputLevel}
+        vadEnabled={session.vadSettings.enabled}
+        vadSpeaking={session.vadSpeaking}
+        bidirectional={session.bidirectional}
+        activeDirection={session.activeDirection}
+        isRoomSharing={session.roomShare.active}
+        roomViewerCount={session.roomShare.viewerCount}
         micSupported={session.micSupported}
         tabSupported={session.tabSupported}
         contextOverLimit={session.contextValidation.isOverLimit}
@@ -67,12 +84,18 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         onStart={() => {
           void session.startSession();
         }}
+        onPause={session.pauseSession}
+        onResume={() => {
+          void session.resumeSession();
+        }}
         onStop={session.stopSession}
+        onOpenSettings={handleOpenSettings}
       />
 
       <DisplayControlBar
         settings={session.displaySettings}
         targetLanguageCode={session.targetLanguageCode}
+        bidirectional={session.bidirectional}
         onUpdateSettings={session.updateDisplaySettings}
         onClearSubtitles={session.clearSubtitles}
         hasSubtitles={session.subtitles.length > 0}
@@ -100,6 +123,8 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         settings={session.displaySettings}
         targetLanguageCode={session.targetLanguageCode}
         isRunning={session.isRunning}
+        isPaused={session.isPaused}
+        bidirectional={session.bidirectional}
       />
 
       <ContextDrawer
@@ -114,6 +139,41 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         onClearPreset={session.clearContextPreset}
         onApplyAndReconnect={() => {
           void session.reconnectWithContext();
+        }}
+      />
+
+      <TranslationSettingsSheet
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        initialTab={settingsTab}
+        canOperate={loaderData.canOperate}
+        isRunning={session.isRunning}
+        hasActivePipeline={session.hasActivePipeline}
+        audioSource={session.audioSource}
+        micSupported={session.micSupported}
+        inputLevel={session.inputLevel}
+        vadSettings={session.vadSettings}
+        vadSpeaking={session.vadSpeaking}
+        isMonitoringLevel={session.isMonitoringLevel}
+        onUpdateVadSettings={session.updateVadSettings}
+        onStartLevelMonitor={() => {
+          void session.startLevelMonitor();
+        }}
+        onStopLevelMonitor={() => {
+          void session.stopLevelMonitor();
+        }}
+        echoTargetLanguage={session.echoTargetLanguage}
+        onEchoTargetLanguageChange={session.setEchoTargetLanguage}
+        bidirectional={session.bidirectional}
+        onUpdateBidirectionalSettings={session.updateBidirectionalSettings}
+        audienceDisplay={session.audienceDisplay}
+        onUpdateAudienceDisplaySettings={session.updateAudienceDisplaySettings}
+        roomShare={session.roomShare}
+        onStartRoomShare={() => {
+          void session.startRoomShare();
+        }}
+        onStopRoomShare={() => {
+          void session.stopRoomShare();
         }}
       />
     </div>

@@ -6,13 +6,20 @@ import type {
 } from "./auth-provider";
 import { SessionAuthError } from "./auth-provider";
 import {
+  buildAudioStreamEndMessage,
   buildRealtimeAudioMessage,
   buildSetupMessage,
   buildWebSocketUrl,
   parseServerMessage,
 } from "./protocol";
 
-export type ConnectionStatus = "idle" | "connecting" | "connected" | "reconnecting" | "error";
+export type ConnectionStatus =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "paused"
+  | "error";
 
 export interface TranscriptionDelta {
   sourceText?: string;
@@ -34,6 +41,7 @@ export interface TranslationClientStartOptions extends SessionAuthRequest {
 export interface TranslationClient {
   start: (options: TranslationClientStartOptions) => Promise<void>;
   sendAudioChunk: (base64Pcm: string) => void;
+  sendAudioStreamEnd?: () => void;
   stop: () => void;
 }
 
@@ -132,6 +140,13 @@ export class GeminiLiveClient implements TranslationClient {
       return;
     }
     this.socket.send(JSON.stringify(buildRealtimeAudioMessage(base64Pcm)));
+  }
+
+  sendAudioStreamEnd(): void {
+    if (!this.socket || !this.setupReady || this.socket.readyState !== SOCKET_OPEN) {
+      return;
+    }
+    this.socket.send(JSON.stringify(buildAudioStreamEndMessage()));
   }
 
   stop(): void {

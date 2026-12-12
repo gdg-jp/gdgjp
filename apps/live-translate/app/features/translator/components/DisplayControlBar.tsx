@@ -13,6 +13,7 @@ import {
   ToggleGroupItem,
 } from "@gdgjp/design-system";
 import {
+  type BidirectionalSettings,
   type DisplayFilterMode,
   type DisplaySettings,
   MAX_FONT_SIZE_PX,
@@ -24,6 +25,7 @@ import { getLanguageLabel } from "~/features/translation/languages";
 export interface DisplayControlBarProps {
   settings: DisplaySettings;
   targetLanguageCode: string;
+  bidirectional?: BidirectionalSettings;
   onUpdateSettings: (patch: Partial<DisplaySettings>) => void;
   onClearSubtitles: () => void;
   hasSubtitles: boolean;
@@ -39,9 +41,21 @@ const FONT_STEP_PX = 4;
 function normalizeFilterMode(
   filterMode: DisplayFilterMode,
   targetLanguageCode: string,
-): "both" | "target-only" | "source-only" {
-  if (filterMode === "target-only" || filterMode === "source-only") {
-    return filterMode;
+  isBidirectional: boolean,
+): "both" | "target-only" | "source-only" | "lang-a-only" | "lang-b-only" {
+  if (isBidirectional) {
+    if (filterMode === "lang-a-only" || filterMode === "lang-b-only") {
+      return filterMode;
+    }
+    if (filterMode === "target-only") return "lang-a-only";
+    if (filterMode === "source-only") return "lang-b-only";
+    return "both";
+  }
+  if (filterMode === "target-only" || filterMode === "lang-a-only") {
+    return "target-only";
+  }
+  if (filterMode === "source-only" || filterMode === "lang-b-only") {
+    return "source-only";
   }
   if (filterMode === "ja-only") {
     return targetLanguageCode === "ja" ? "target-only" : "source-only";
@@ -55,6 +69,7 @@ function normalizeFilterMode(
 export function DisplayControlBar({
   settings,
   targetLanguageCode,
+  bidirectional,
   onUpdateSettings,
   onClearSubtitles,
   hasSubtitles,
@@ -64,8 +79,15 @@ export function DisplayControlBar({
   contextOverLimit = false,
   hasUnappliedContextChanges = false,
 }: DisplayControlBarProps) {
+  const isBidirectional = bidirectional?.mode === "bidirectional";
   const targetLabel = getLanguageLabel(targetLanguageCode);
-  const activeFilterMode = normalizeFilterMode(settings.filterMode, targetLanguageCode);
+  const langALabel = bidirectional ? getLanguageLabel(bidirectional.languageA) : targetLabel;
+  const langBLabel = bidirectional ? getLanguageLabel(bidirectional.languageB) : "原文";
+  const activeFilterMode = normalizeFilterMode(
+    settings.filterMode,
+    targetLanguageCode,
+    isBidirectional,
+  );
 
   return (
     <section className="lt-control-bar" aria-label="字幕表示設定">
@@ -85,12 +107,25 @@ export function DisplayControlBar({
             <ToggleGroupItem value="both" className="lt-touch-target px-3">
               両方表示
             </ToggleGroupItem>
-            <ToggleGroupItem value="target-only" className="lt-touch-target px-3">
-              {targetLabel}のみ
-            </ToggleGroupItem>
-            <ToggleGroupItem value="source-only" className="lt-touch-target px-3">
-              原文のみ
-            </ToggleGroupItem>
+            {isBidirectional ? (
+              <>
+                <ToggleGroupItem value="lang-a-only" className="lt-touch-target px-3">
+                  {langALabel}のみ
+                </ToggleGroupItem>
+                <ToggleGroupItem value="lang-b-only" className="lt-touch-target px-3">
+                  {langBLabel}のみ
+                </ToggleGroupItem>
+              </>
+            ) : (
+              <>
+                <ToggleGroupItem value="target-only" className="lt-touch-target px-3">
+                  {targetLabel}のみ
+                </ToggleGroupItem>
+                <ToggleGroupItem value="source-only" className="lt-touch-target px-3">
+                  原文のみ
+                </ToggleGroupItem>
+              </>
+            )}
           </ToggleGroup>
 
           <ToggleGroup

@@ -6,12 +6,26 @@
 
 @source "../../../packages/gdg-lib/src/ui";
 
-@theme inline {
-  --color-popover: var(--gdg-surface);
-  --color-popover-foreground: var(--gdg-text);
-  --color-muted-foreground: var(--gdg-muted);
-  --color-accent: var(--gdg-hover);
-  --color-accent-foreground: var(--gdg-text);
+.bg-popover {
+  background-color: var(--gdg-surface);
+}
+
+.text-popover-foreground {
+  color: var(--gdg-text);
+}
+
+.text-muted-foreground {
+  color: var(--gdg-muted);
+}
+
+.focus\:bg-accent:focus,
+.hover\:bg-accent:hover {
+  background-color: var(--gdg-hover);
+}
+
+.focus\:text-accent-foreground:focus,
+.hover\:text-accent-foreground:hover {
+  color: var(--gdg-text);
 }
 
 @layer base {
@@ -273,6 +287,56 @@
 .lt-context-sheet {
   width: min(520px, calc(100vw - 24px));
   padding: 24px;
+}
+
+.lt-settings-sheet {
+  width: min(560px, calc(100vw - 24px));
+  padding: 24px;
+}
+
+.lt-vad-meter-track {
+  position: relative;
+  width: 100%;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--gdg-neutral);
+  box-shadow: var(--gdg-shadow-inset);
+  overflow: hidden;
+}
+
+.lt-vad-meter-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--gdg-muted);
+  transition: width 80ms linear;
+}
+
+.lt-vad-meter-fill--active {
+  background: var(--gdg-success);
+}
+
+.lt-vad-threshold-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--gdg-danger);
+  transform: translateX(-50%);
+}
+
+.lt-qr-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: var(--gdg-radius-md);
+  background: var(--gdg-surface);
+  color: var(--gdg-text);
+  border: 1px solid var(--gdg-border);
+}
+
+.lt-watch-header {
+  padding: 10px 16px;
 }
 
 .lt-projector-shell {

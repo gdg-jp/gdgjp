@@ -81,6 +81,14 @@ export function buildRealtimeAudioMessage(base64Pcm: string): Record<string, unk
   };
 }
 
+export function buildAudioStreamEndMessage(): Record<string, unknown> {
+  return {
+    realtimeInput: {
+      audioStreamEnd: true,
+    },
+  };
+}
+
 export function parseServerMessage(raw: string): ParsedServerEvent | null {
   let parsed: unknown;
   try {

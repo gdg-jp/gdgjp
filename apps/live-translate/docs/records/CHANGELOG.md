@@ -1,5 +1,12 @@
 # 変更履歴・設計決定記録 (CHANGELOG / ADR)
 
+## [0.3.0] - 2026-12-12
+
+### Added
+- **省コスト VAD（無音送信抑制）と音声キャプチャ維持の一時停止／再開**: `VadGate`（プレロール・余韻ホールド・`realtimeInput.audioStreamEnd`・長時間無音自動一時停止）と、AudioWorklet/MediaStream を維持したまま Gemini WebSocket のみを切断／再接続する「一時停止／再開」操作、およびリアルタイム入力レベル確認付きの `TranslationSettingsSheet` を実装。
+- **双方向（Q&A）モードと自動片側停止**: `DualDirectionTranslationManager` により `languageA` / `languageB` の並列セッションを管理し、発話中の反対方向自動休止・言語切替時の即時復帰・画面別デフォルト表示（運営／プロジェクター／登壇者／参加者）に対応。
+- **Yoyo-Translate 型 別端末リアルタイム共有 (`/watch/:roomId`)**: `SubtitleRoom` Durable Object（WebSocket Hibernation 対応・永続 DB なし・2 時間無通信自動消去）・`/api/rooms`・`/ws/rooms/:roomId`・QR コード共有 UI を実装。
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
@@ -30,3 +37,7 @@
 #### ADR-004: モノレポデザインハーネス準拠とイベント向け表示工夫
 - **決定**: `@gdgjp/design-system` と `--gdg-*` トークンのみで UI を構築し（デフォルトダークテーマ）、字幕レイアウトに「上下ペア」「2カラム」に加えて「コンパクト（直近3行表示）」を取り入れる。
 - **理由**: `TOKEN-NO-RAW-COLOR` 等の自動チェックに適合させつつ、プロジェクター投影とオンライン配信オーバーレイの双方で高い視認性を確保するため。
+
+#### ADR-005: 省コスト VAD・双方向 Q&A・エフェメラル `SubtitleRoom` Durable Object の採用
+- **決定**: (1) 無音送信抑制は欠落ゼロを最優先にプレロール + 余韻ホールド + `audioStreamEnd` 方式を採り、音声キャプチャを維持したまま WebSocket のみ切断する一時停止／再開を実装する。(2) 双方向 Q&A は 2 本の `gemini-4-live-translate` セッション並列化＋アクティブ方向の反対側自動休止とする。(3) 別端末配信には永続 DB を使わず WebSocket Hibernation 対応の一時 Durable Object（`SubtitleRoom`、2 時間無通信アラームで全消去）を採用する。
+- **理由**: 長尺トークや日英交代の Q&A でも語頭切れや取りこぼしを防ぎつつ課金を抑制し、さらにプロジェクター・登壇者・参加者端末ごとの独立した字幕閲覧をプライバシー保護（非永続・閲覧者匿名・配信者トークン分離）と両立して実現するため。

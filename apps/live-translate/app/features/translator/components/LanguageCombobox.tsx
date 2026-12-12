@@ -23,6 +23,8 @@ export interface LanguageComboboxProps {
   value: string;
   onChange: (code: string) => void;
   disabled?: boolean;
+  ariaLabel?: string;
+  buttonText?: string;
 }
 
 function matchesLanguageQuery(language: LanguageOption, normalizedQuery: string): boolean {
@@ -31,12 +33,19 @@ function matchesLanguageQuery(language: LanguageOption, normalizedQuery: string)
   return searchable.toLowerCase().includes(normalizedQuery);
 }
 
-export function LanguageCombobox({ value, onChange, disabled = false }: LanguageComboboxProps) {
+export function LanguageCombobox({
+  value,
+  onChange,
+  disabled = false,
+  ariaLabel = "翻訳先の言語",
+  buttonText,
+}: LanguageComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
   const canonicalValue = getLanguageOption(value)?.code ?? value;
   const selectedLabel = getLanguageLabel(canonicalValue);
+  const resolvedButtonText = buttonText ?? `${selectedLabel}へ翻訳`;
   const normalizedQuery = query.trim().toLowerCase();
   const hasFeaturedMatch = FEATURED_LANGUAGES.some((lang) =>
     matchesLanguageQuery(lang, normalizedQuery),
@@ -68,10 +77,10 @@ export function LanguageCombobox({ value, onChange, disabled = false }: Language
           size="md"
           className="lt-touch-target gap-1.5"
           disabled={disabled}
-          aria-label="翻訳先の言語"
+          aria-label={ariaLabel}
         >
           <Icons name="Globe" size={16} aria-hidden="true" />
-          <span>{selectedLabel}へ翻訳</span>
+          <span>{resolvedButtonText}</span>
           <Icons name="ChevronDown" size={14} aria-hidden="true" />
         </Button>
       </ComboboxTrigger>

@@ -5,6 +5,8 @@ const requestHandler = createRequestHandler(
   import.meta.env?.MODE ?? "production",
 );
 
+const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{8,32}$/;
+
 function withSecurityHeaders(response: Response): Response {
   const headers = new Headers(response.headers);
   if (!headers.has("X-Content-Type-Options")) {
@@ -31,7 +33,18 @@ function withSecurityHeaders(response: Response): Response {
 
 export default {
   async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const roomMatch = /^\/ws\/rooms\/([^/]+)$/.exec(url.pathname);
+    if (roomMatch && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const roomId = roomMatch[1];
+      if (!ROOM_ID_PATTERN.test(roomId)) {
+        return new Response("Invalid room id", { status: 400 });
+      }
+      return env.SUBTITLE_ROOM.getByName(roomId).fetch(request);
+    }
     const response = await requestHandler(request, { cloudflare: { env, ctx } });
     return withSecurityHeaders(response);
   },
 } satisfies ExportedHandler<Env>;
+
+export { SubtitleRoom } from "./subtitle-room";

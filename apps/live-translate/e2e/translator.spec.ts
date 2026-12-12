@@ -515,3 +515,213 @@ test("T-12, T-13 & T-14: validates context limit, applies systemInstruction on s
   expect(closedSockets).toBeGreaterThanOrEqual(1);
   expect(JSON.stringify(setupMessages[1]?.systemInstruction)).toContain("Edge AI Keynote Updated");
 });
+
+test("opens settings sheet cleanly (WCAG 2.1 AA) and pauses/resumes without re-requesting capture", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  let tokenCount = 0;
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    tokenCount += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: `auth_tokens/e2e-pause-${tokenCount}`,
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  let setupCount = 0;
+  let closedCount = 0;
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        setupCount += 1;
+        ws.send(JSON.stringify({ setupComplete: {} }));
+      }
+    });
+    ws.onClose(() => {
+      closedCount += 1;
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await expect(page.getByRole("heading", { name: "翻訳・省コスト・配信設定" })).toBeVisible();
+  await expect(page.getByText("無音時に Gemini 送信を停止")).toBeVisible();
+
+  const sheetAxe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude(".gdg-button-primary")
+    .exclude(".gdg-button-secondary")
+    .analyze();
+  expect(sheetAxe.violations).toEqual([]);
+
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect.poll(() => setupCount).toBe(1);
+
+  await page.getByRole("button", { name: "一時停止" }).click();
+  await expect(page.getByText("一時停止中", { exact: true })).toBeVisible();
+  await expect.poll(() => closedCount).toBeGreaterThanOrEqual(1);
+
+  await page.getByRole("button", { name: "再開" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect.poll(() => setupCount).toBe(2);
+
+  const micCallCount = await page.evaluate(
+    () =>
+      (window as unknown as { __ltMock: { getUserMediaCalls: unknown[] } }).__ltMock
+        .getUserMediaCalls.length,
+  );
+  expect(micCallCount).toBe(1);
+});
+
+test("runs bidirectional Q&A mode with dual Gemini sessions and separate language panes", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success" });
+
+  let tokenCount = 0;
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    tokenCount += 1;
+    const body = route.request().postDataJSON() as { targetLanguageCode?: string };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: `auth_tokens/e2e-bidir-${body.targetLanguageCode ?? tokenCount}`,
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  const targetCodes: string[] = [];
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as {
+        setup?: {
+          generationConfig?: {
+            translationConfig?: { targetLanguageCode?: string };
+          };
+        };
+      };
+      const targetCode = parsed.setup?.generationConfig?.translationConfig?.targetLanguageCode;
+      if (targetCode) {
+        targetCodes.push(targetCode);
+        ws.send(JSON.stringify({ setupComplete: {} }));
+        if (targetCode === "ja") {
+          ws.send(
+            JSON.stringify({
+              serverContent: {
+                inputTranscription: { text: "Do you have any questions?" },
+                outputTranscription: { text: "何か質問はありますか？" },
+                turnComplete: true,
+              },
+            }),
+          );
+        } else {
+          ws.send(
+            JSON.stringify({
+              serverContent: {
+                inputTranscription: { text: "パフォーマンスについて教えてください" },
+                outputTranscription: { text: "Please tell us about performance." },
+                turnComplete: true,
+              },
+            }),
+          );
+        }
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await page.getByRole("tab", { name: "双方向・画面" }).click();
+  await page.getByRole("radio", { name: "双方向（Q&A）" }).click();
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect.poll(() => targetCodes.slice().sort()).toEqual(["en", "ja"]);
+
+  const subtitleContainer = page.getByTestId("subtitle-container");
+  await expect(subtitleContainer.getByText("何か質問はありますか？")).toBeVisible();
+  await expect(subtitleContainer.getByText("Please tell us about performance.")).toBeVisible();
+
+  await page.getByRole("radio", { name: "日本語のみ" }).click();
+  await expect(subtitleContainer.getByText("何か質問はありますか？")).toBeVisible();
+  await expect(subtitleContainer.getByText("Please tell us about performance.")).toHaveCount(0);
+});
+
+test("renders public /watch/:roomId remote viewer via WebSocket and meets WCAG 2.1 AA", async ({
+  page,
+}) => {
+  await page.routeWebSocket(/\/ws\/rooms\/e2eroom1/, (ws) => {
+    ws.send(
+      JSON.stringify({
+        type: "state-snapshot",
+        state: {
+          entries: [
+            {
+              id: "sub-1",
+              timestamp: 1000,
+              sourceText: "Welcome attendees on your phones",
+              translatedText: "参加者の端末でも字幕を閲覧できます",
+              targetLanguageCode: "ja",
+              isFinal: true,
+            },
+          ],
+          settings: {
+            filterMode: "both",
+            layoutMode: "stacked",
+            fontSizePx: 32,
+            autoScroll: true,
+          },
+          targetLanguageCode: "ja",
+          isRunning: true,
+          connectionStatus: "connected",
+          bidirectional: {
+            mode: "one-way",
+            languageA: "ja",
+            languageB: "en",
+            autoPauseOppositeDirection: true,
+          },
+          audienceDisplay: {
+            projectorView: "sync",
+            attendeeDefaultView: "both",
+            speakerDefaultView: "both",
+          },
+        },
+      }),
+    );
+  });
+
+  await page.goto("/watch/e2eroom1?mode=attendee", { waitUntil: "networkidle" });
+
+  const container = page.getByTestId("subtitle-container");
+  await expect(container.getByText("Welcome attendees on your phones")).toBeVisible();
+  await expect(container.getByText("参加者の端末でも字幕を閲覧できます")).toBeVisible();
+
+  await page.getByRole("radio", { name: "日本語のみ" }).click();
+  await expect(container.getByText("参加者の端末でも字幕を閲覧できます")).toBeVisible();
+  await expect(container.getByText("Welcome attendees on your phones")).toHaveCount(0);
+
+  await page.getByRole("radio", { name: "両方表示" }).click();
+
+  const axeResults = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(axeResults.violations).toEqual([]);
+});

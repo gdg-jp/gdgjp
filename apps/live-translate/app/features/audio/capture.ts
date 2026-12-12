@@ -35,7 +35,7 @@ export interface AudioWorkletPipelineHandle {
 }
 
 export interface AudioWorkletPipelineCallbacks {
-  onPcmChunk: (base64Pcm: string) => void;
+  onPcmChunk: (base64Pcm: string, rmsLevel?: number) => void;
   onLevel: (level: number) => void;
   onTrackEnded: () => void;
 }
@@ -206,7 +206,10 @@ export async function startAudioWorkletPipeline(
       callbacks.onLevel(rmsLevel);
     }
     if (pcmBuffer instanceof ArrayBuffer) {
-      callbacks.onPcmChunk(pcmBufferToBase64(pcmBuffer));
+      callbacks.onPcmChunk(
+        pcmBufferToBase64(pcmBuffer),
+        typeof rmsLevel === "number" ? rmsLevel : undefined,
+      );
     }
   };
 

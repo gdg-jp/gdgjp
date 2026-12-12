@@ -1,17 +1,34 @@
-import type { DisplaySettings, SubtitleEntry } from "~/features/subtitles/types";
+import type {
+  AudienceDisplaySettings,
+  BidirectionalSettings,
+  DisplaySettings,
+  SubtitleEntry,
+} from "~/features/subtitles/types";
+import type { ConnectionStatus } from "~/features/translation/client";
+import type { ActiveTranslationDirection } from "~/features/translation/dual-session";
 
 export interface SubtitleSyncState {
   entries: SubtitleEntry[];
   settings: DisplaySettings;
   targetLanguageCode: string;
   isRunning: boolean;
+  connectionStatus?: ConnectionStatus;
+  bidirectional?: BidirectionalSettings;
+  audienceDisplay?: AudienceDisplaySettings;
+  activeDirection?: ActiveTranslationDirection;
 }
 
 export type SubtitleTransportMessage =
   | { type: "subtitle-sync"; entries: SubtitleEntry[] }
   | { type: "display-settings"; settings: DisplaySettings }
   | { type: "target-language"; targetLanguageCode: string }
-  | { type: "session-state"; isRunning: boolean }
+  | { type: "session-state"; isRunning: boolean; connectionStatus?: ConnectionStatus }
+  | {
+      type: "translation-config";
+      bidirectional: BidirectionalSettings;
+      audienceDisplay: AudienceDisplaySettings;
+    }
+  | { type: "active-direction"; direction: ActiveTranslationDirection }
   | { type: "state-snapshot"; state: SubtitleSyncState }
   | { type: "sync-request" }
   | { type: "clear" };
@@ -31,6 +48,17 @@ export interface BroadcastChannelLike {
 
 export const DEFAULT_SUBTITLE_CHANNEL = "gdg-live-translate:subtitles";
 
+const VALID_CONNECTION_STATUSES = new Set<ConnectionStatus>([
+  "idle",
+  "connecting",
+  "connected",
+  "reconnecting",
+  "paused",
+  "error",
+]);
+
+const VALID_DIRECTIONS = new Set<ActiveTranslationDirection>(["both", "toA", "toB"]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -45,6 +73,25 @@ function isDisplaySettings(value: unknown): value is DisplaySettings {
   );
 }
 
+function isBidirectionalSettings(value: unknown): value is BidirectionalSettings {
+  if (!isRecord(value)) return false;
+  return (
+    (value.mode === "one-way" || value.mode === "bidirectional") &&
+    typeof value.languageA === "string" &&
+    typeof value.languageB === "string" &&
+    typeof value.autoPauseOppositeDirection === "boolean"
+  );
+}
+
+function isAudienceDisplaySettings(value: unknown): value is AudienceDisplaySettings {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.projectorView === "string" &&
+    typeof value.attendeeDefaultView === "string" &&
+    typeof value.speakerDefaultView === "string"
+  );
+}
+
 function isSubtitleEntry(value: unknown): value is SubtitleEntry {
   if (!isRecord(value)) return false;
   return (
@@ -52,8 +99,26 @@ function isSubtitleEntry(value: unknown): value is SubtitleEntry {
     typeof value.timestamp === "number" &&
     typeof value.sourceText === "string" &&
     typeof value.translatedText === "string" &&
+    (value.sourceLanguageCode === undefined || typeof value.sourceLanguageCode === "string") &&
     typeof value.targetLanguageCode === "string" &&
     typeof value.isFinal === "boolean"
+  );
+}
+
+export function isSubtitleSyncState(value: unknown): value is SubtitleSyncState {
+  if (!isRecord(value)) return false;
+  return (
+    Array.isArray(value.entries) &&
+    value.entries.every(isSubtitleEntry) &&
+    isDisplaySettings(value.settings) &&
+    typeof value.targetLanguageCode === "string" &&
+    typeof value.isRunning === "boolean" &&
+    (value.connectionStatus === undefined ||
+      VALID_CONNECTION_STATUSES.has(value.connectionStatus as ConnectionStatus)) &&
+    (value.bidirectional === undefined || isBidirectionalSettings(value.bidirectional)) &&
+    (value.audienceDisplay === undefined || isAudienceDisplaySettings(value.audienceDisplay)) &&
+    (value.activeDirection === undefined ||
+      VALID_DIRECTIONS.has(value.activeDirection as ActiveTranslationDirection))
   );
 }
 
@@ -67,17 +132,20 @@ export function isSubtitleTransportMessage(value: unknown): value is SubtitleTra
     case "target-language":
       return typeof value.targetLanguageCode === "string";
     case "session-state":
-      return typeof value.isRunning === "boolean";
-    case "state-snapshot": {
-      if (!isRecord(value.state)) return false;
       return (
-        Array.isArray(value.state.entries) &&
-        value.state.entries.every(isSubtitleEntry) &&
-        isDisplaySettings(value.state.settings) &&
-        typeof value.state.targetLanguageCode === "string" &&
-        typeof value.state.isRunning === "boolean"
+        typeof value.isRunning === "boolean" &&
+        (value.connectionStatus === undefined ||
+          VALID_CONNECTION_STATUSES.has(value.connectionStatus as ConnectionStatus))
       );
-    }
+    case "translation-config":
+      return (
+        isBidirectionalSettings(value.bidirectional) &&
+        isAudienceDisplaySettings(value.audienceDisplay)
+      );
+    case "active-direction":
+      return VALID_DIRECTIONS.has(value.direction as ActiveTranslationDirection);
+    case "state-snapshot":
+      return isSubtitleSyncState(value.state);
     case "sync-request":
     case "clear":
       return true;

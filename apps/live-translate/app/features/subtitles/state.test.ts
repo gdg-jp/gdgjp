@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { INITIAL_SUBTITLE_STATE, resolveSubtitleView, subtitleReducer } from "./state";
+import {
+  INITIAL_SUBTITLE_STATE,
+  resolveBidirectionalTexts,
+  resolveSubtitleView,
+  subtitleReducer,
+} from "./state";
 import { MAX_SUBTITLE_ENTRIES, type SubtitleEntry } from "./types";
 
 describe("subtitle state management", () => {
@@ -155,5 +160,86 @@ describe("subtitle state management", () => {
     expect(state.entries).toHaveLength(2);
     expect(state.entries[1]?.id).toBe("sub-2");
     expect(state.entries[1]?.sourceText).toContain("second sentence");
+  });
+
+  it("finalizes active entry automatically when targetLanguageCode flips in bidirectional mode", () => {
+    let state = subtitleReducer(INITIAL_SUBTITLE_STATE, {
+      type: "delta",
+      sourceLanguageCode: "en",
+      targetLanguageCode: "ja",
+      timestamp: 100,
+      delta: {
+        sourceText: "Good morning",
+        translatedText: "おはようございます",
+        isFinal: false,
+      },
+    });
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0]?.isFinal).toBe(false);
+
+    state = subtitleReducer(state, {
+      type: "delta",
+      sourceLanguageCode: "ja",
+      targetLanguageCode: "en",
+      timestamp: 200,
+      delta: {
+        sourceText: "質問があります",
+        translatedText: "I have a question",
+        isFinal: false,
+      },
+    });
+    expect(state.entries).toHaveLength(2);
+    expect(state.entries[0]?.isFinal).toBe(true);
+    expect(state.entries[1]?.targetLanguageCode).toBe("en");
+    expect(state.entries[1]?.sourceLanguageCode).toBe("ja");
+  });
+
+  it("maps bidirectional entries to lang-a and lang-b views consistently", () => {
+    const enToJa: SubtitleEntry = {
+      id: "sub-a",
+      timestamp: 1,
+      sourceText: "Hello",
+      translatedText: "こんにちは",
+      sourceLanguageCode: "en",
+      targetLanguageCode: "ja",
+      isFinal: true,
+    };
+    expect(resolveBidirectionalTexts(enToJa, "ja", "en")).toEqual({
+      textA: "こんにちは",
+      textB: "Hello",
+    });
+
+    const jaToEn: SubtitleEntry = {
+      id: "sub-b",
+      timestamp: 2,
+      sourceText: "ありがとう",
+      translatedText: "Thank you",
+      sourceLanguageCode: "ja",
+      targetLanguageCode: "en",
+      isFinal: true,
+    };
+    expect(resolveBidirectionalTexts(jaToEn, "ja", "en")).toEqual({
+      textA: "ありがとう",
+      textB: "Thank you",
+    });
+
+    expect(
+      resolveSubtitleView(enToJa, "lang-a-only", { languageA: "ja", languageB: "en" }),
+    ).toEqual({
+      showSource: false,
+      showTarget: true,
+      sourceText: "",
+      targetText: "こんにちは",
+      usedTargetFallback: false,
+    });
+    expect(
+      resolveSubtitleView(jaToEn, "lang-b-only", { languageA: "ja", languageB: "en" }),
+    ).toEqual({
+      showSource: false,
+      showTarget: true,
+      sourceText: "",
+      targetText: "Thank you",
+      usedTargetFallback: false,
+    });
   });
 });

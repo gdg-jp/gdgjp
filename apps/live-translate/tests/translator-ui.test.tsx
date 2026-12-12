@@ -12,6 +12,10 @@ import { ControlHeader } from "~/features/translator/components/ControlHeader";
 import { DisplayControlBar } from "~/features/translator/components/DisplayControlBar";
 import { StatusBanner } from "~/features/translator/components/StatusBanner";
 import { SubtitleStream } from "~/features/translator/components/SubtitleStream";
+import {
+  type SettingsSheetTab,
+  TranslationSettingsSheet,
+} from "~/features/translator/components/TranslationSettingsSheet";
 import { useTranslatorSession } from "~/features/translator/use-translator-session";
 
 class FakeAudioContext {
@@ -59,17 +63,27 @@ function Harness({
   canOperate = true,
   mediaDevices,
   translationClient,
+  secondaryTranslationClient,
 }: {
   canOperate?: boolean;
   mediaDevices: MediaDevicesLike;
   translationClient: TranslationClient;
+  secondaryTranslationClient?: TranslationClient;
 }) {
   const [contextOpen, setContextOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsSheetTab>("vad");
   const session = useTranslatorSession({
     canOperate,
     mediaDevices,
     translationClient,
+    secondaryTranslationClient,
   });
+
+  const handleOpenSettings = (tab: SettingsSheetTab = "vad") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
 
   return (
     <ThemeProvider storageKey="lt-test-theme" defaultTheme="dark">
@@ -81,6 +95,8 @@ function Harness({
           connectionStatus={session.connectionStatus}
           statusDetail={session.statusDetail}
           isRunning={session.isRunning}
+          isPaused={session.isPaused}
+          hasActivePipeline={session.hasActivePipeline}
           audioSource={session.audioSource}
           onAudioSourceChange={session.setAudioSource}
           devices={session.devices}
@@ -88,9 +104,13 @@ function Harness({
           onSelectedDeviceChange={session.setSelectedDeviceId}
           targetLanguageCode={session.targetLanguageCode}
           onTargetLanguageChange={session.updateTargetLanguage}
-          echoTargetLanguage={session.echoTargetLanguage}
-          onEchoTargetLanguageChange={session.setEchoTargetLanguage}
           inputLevel={session.inputLevel}
+          vadEnabled={session.vadSettings.enabled}
+          vadSpeaking={session.vadSpeaking}
+          bidirectional={session.bidirectional}
+          activeDirection={session.activeDirection}
+          isRoomSharing={session.roomShare.active}
+          roomViewerCount={session.roomShare.viewerCount}
           micSupported={session.micSupported}
           tabSupported={session.tabSupported}
           contextOverLimit={session.contextValidation.isOverLimit}
@@ -99,11 +119,17 @@ function Harness({
           onStart={() => {
             void session.startSession();
           }}
+          onPause={session.pauseSession}
+          onResume={() => {
+            void session.resumeSession();
+          }}
           onStop={session.stopSession}
+          onOpenSettings={handleOpenSettings}
         />
         <DisplayControlBar
           settings={session.displaySettings}
           targetLanguageCode={session.targetLanguageCode}
+          bidirectional={session.bidirectional}
           onUpdateSettings={session.updateDisplaySettings}
           onClearSubtitles={session.clearSubtitles}
           hasSubtitles={session.subtitles.length > 0}
@@ -128,6 +154,8 @@ function Harness({
           settings={session.displaySettings}
           targetLanguageCode={session.targetLanguageCode}
           isRunning={session.isRunning}
+          isPaused={session.isPaused}
+          bidirectional={session.bidirectional}
         />
         <ContextDrawer
           open={contextOpen}
@@ -141,6 +169,40 @@ function Harness({
           onClearPreset={session.clearContextPreset}
           onApplyAndReconnect={() => {
             void session.reconnectWithContext();
+          }}
+        />
+        <TranslationSettingsSheet
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          initialTab={settingsTab}
+          canOperate={canOperate}
+          isRunning={session.isRunning}
+          hasActivePipeline={session.hasActivePipeline}
+          audioSource={session.audioSource}
+          micSupported={session.micSupported}
+          inputLevel={session.inputLevel}
+          vadSettings={session.vadSettings}
+          vadSpeaking={session.vadSpeaking}
+          isMonitoringLevel={session.isMonitoringLevel}
+          onUpdateVadSettings={session.updateVadSettings}
+          onStartLevelMonitor={() => {
+            void session.startLevelMonitor();
+          }}
+          onStopLevelMonitor={() => {
+            void session.stopLevelMonitor();
+          }}
+          echoTargetLanguage={session.echoTargetLanguage}
+          onEchoTargetLanguageChange={session.setEchoTargetLanguage}
+          bidirectional={session.bidirectional}
+          onUpdateBidirectionalSettings={session.updateBidirectionalSettings}
+          audienceDisplay={session.audienceDisplay}
+          onUpdateAudienceDisplaySettings={session.updateAudienceDisplaySettings}
+          roomShare={session.roomShare}
+          onStartRoomShare={() => {
+            void session.startRoomShare();
+          }}
+          onStopRoomShare={() => {
+            void session.stopRoomShare();
           }}
         />
       </div>
@@ -187,6 +249,7 @@ describe("translator UI integration", () => {
         options.callbacks.onStatusChange("connected");
       }),
       sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
       stop: vi.fn(),
     };
 
@@ -276,6 +339,7 @@ describe("translator UI integration", () => {
     const mockClient: TranslationClient = {
       start: vi.fn(),
       sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
       stop: vi.fn(),
     };
     const mediaDevices: MediaDevicesLike = {
@@ -326,6 +390,7 @@ describe("translator UI integration", () => {
         options.callbacks.onStatusChange("connected");
       }),
       sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
       stop: vi.fn(),
     };
 
@@ -419,6 +484,164 @@ describe("translator UI integration", () => {
     expect(mockClient.stop).toHaveBeenCalled();
     expect(startCalls).toHaveLength(2);
     expect(startCalls[1]?.systemInstruction).toContain("Workers Deep Dive v2");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("opens settings sheet, pauses/resumes without dropping capture stream, and handles bidirectional Q&A subtitles", async () => {
+    const primaryCalls: TranslationClientStartOptions[] = [];
+    const secondaryCalls: TranslationClientStartOptions[] = [];
+    const primaryClient: TranslationClient = {
+      start: vi.fn(async (options) => {
+        primaryCalls.push(options);
+        options.callbacks.onStatusChange("connected");
+      }),
+      sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
+      stop: vi.fn(),
+    };
+    const secondaryClient: TranslationClient = {
+      start: vi.fn(async (options) => {
+        secondaryCalls.push(options);
+        options.callbacks.onStatusChange("connected");
+      }),
+      sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const audioTrack = {
+      kind: "audio",
+      stop: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    const mediaDevices: MediaDevicesLike = {
+      enumerateDevices: vi
+        .fn()
+        .mockResolvedValue([
+          { kind: "audioinput", deviceId: "mic-1", label: "Mic 1" },
+        ] as MediaDeviceInfo[]),
+      getUserMedia: vi
+        .fn()
+        .mockResolvedValue(new FakeMediaStream([audioTrack]) as unknown as MediaStream),
+      getDisplayMedia: vi.fn(),
+    };
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <Harness
+          mediaDevices={mediaDevices}
+          translationClient={primaryClient}
+          secondaryTranslationClient={secondaryClient}
+        />,
+      );
+    });
+
+    const settingsBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "設定",
+    );
+    expect(settingsBtn).toBeTruthy();
+
+    await act(async () => {
+      settingsBtn?.click();
+    });
+
+    expect(document.body.textContent).toContain("翻訳・省コスト・配信設定");
+    expect(document.body.textContent).toContain("無音時に Gemini 送信を停止");
+
+    const modeTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((tab) =>
+      tab.textContent?.includes("双方向・画面"),
+    ) as HTMLElement | undefined;
+    expect(modeTab).toBeTruthy();
+    await act(async () => {
+      modeTab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      modeTab?.click();
+    });
+
+    const bidirButton = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("双方向（Q&A）"),
+    );
+    expect(bidirButton).toBeTruthy();
+    await act(async () => {
+      bidirButton?.click();
+    });
+
+    const closeSheetBtn = Array.from(document.body.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("aria-label") === "Close" || btn.textContent?.trim() === "閉じる",
+    );
+    await act(async () => {
+      closeSheetBtn?.click();
+    });
+
+    const startBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を開始"),
+    );
+    await act(async () => {
+      startBtn?.click();
+    });
+
+    expect(primaryCalls).toHaveLength(1);
+    expect(secondaryCalls).toHaveLength(1);
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      primaryCalls[0]?.callbacks.onTranscription({
+        sourceText: "Good morning",
+        translatedText: "おはようございます",
+        isFinal: true,
+      });
+      secondaryCalls[0]?.callbacks.onTranscription({
+        sourceText: "質問があります",
+        translatedText: "I have a question",
+        isFinal: true,
+      });
+    });
+
+    expect(container.textContent).toContain("おはようございます");
+    expect(container.textContent).toContain("I have a question");
+
+    const langAOnlyBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "日本語のみ",
+    );
+    await act(async () => {
+      langAOnlyBtn?.click();
+    });
+    expect(container.textContent).toContain("おはようございます");
+    expect(container.textContent).not.toContain("I have a question");
+
+    const bothBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "両方表示",
+    );
+    await act(async () => {
+      bothBtn?.click();
+    });
+    expect(container.textContent).toContain("おはようございます");
+    expect(container.textContent).toContain("I have a question");
+
+    const pauseBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("一時停止"),
+    );
+    await act(async () => {
+      pauseBtn?.click();
+    });
+
+    expect(container.textContent).toContain("一時停止中");
+    expect(audioTrack.stop).not.toHaveBeenCalled();
+
+    const resumeBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("再開"),
+    );
+    await act(async () => {
+      resumeBtn?.click();
+    });
+
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(primaryCalls).toHaveLength(2);
+    expect(secondaryCalls).toHaveLength(2);
 
     await act(async () => {
       root.unmount();
