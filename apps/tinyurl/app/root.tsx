@@ -9,6 +9,7 @@ export function loader({ context }: Route.LoaderArgs) {
   return {
     accountsUrl: context.cloudflare.env.ACCOUNTS_URL,
     domainsEnabled: String(context.cloudflare.env.DOMAINS_ENABLED) === "true",
+    qrAppUrl: context.cloudflare.env.QR_APP_URL || "https://qr.gdgs.jp",
   };
 }
 

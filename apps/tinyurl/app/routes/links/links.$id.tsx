@@ -31,7 +31,7 @@ import {
 import { useValueChange } from "@gdgjp/gdg-lib/react";
 import { QRCodeSVG } from "qrcode.react";
 import { Suspense, useMemo, useState } from "react";
-import { Await, Form, Link, useNavigation } from "react-router";
+import { Await, Form, Link, useNavigation, useRouteLoaderData } from "react-router";
 import type { LinkVisibility } from "~/features/links";
 import { formatDateShort } from "~/features/links/components/edit-fields";
 import { userInitials } from "~/features/links/components/edit-fields";
@@ -47,6 +47,7 @@ import { loader as loadPage, action as mutatePage } from "~/features/links/detai
 import type { Draft } from "~/features/links/edit-draft";
 import { buildInitial } from "~/features/links/edit-draft";
 import { draftEqual } from "~/features/links/edit-draft";
+import { buildQrAppUrl } from "~/features/links/qr-url";
 import { shortDomainLabel, shortLinkDisplay } from "~/features/links/short-url";
 import { TagCombobox } from "~/features/tags/components/tag-combobox";
 import { DashboardShell } from "~/layouts/dashboard-shell";
@@ -86,7 +87,13 @@ export default function EditLink({ loaderData, actionData }: Route.ComponentProp
   const [linkAction, setLinkAction] = useState<LinkAction | null>(null);
   const selectedDomain = domainOptions.find((domain) => domain.id === draft.domainId);
   const shortHost = selectedDomain?.hostname ?? link.domainHostname ?? shortHostOf(shortUrlBase);
+  const rootData = useRouteLoaderData<{ qrAppUrl?: string }>("root");
   const apexShortUrl = `https://${shortHost}/${draft.slug}`;
+  const qrCustomizeUrl = buildQrAppUrl(
+    apexShortUrl,
+    rootData?.qrAppUrl,
+    draft.title || shortLinkDisplay(shortHost, draft.slug),
+  );
   const shortDisplay = shortLinkDisplay(shortHost, draft.slug);
   const favicon = faviconUrl(draft.destinationUrl);
   const [draftSource, setDraftSource] = useState(initial);
@@ -481,6 +488,12 @@ export default function EditLink({ loaderData, actionData }: Route.ComponentProp
                 />
               </div>
               <p className="break-all text-center font-mono text-xs text-muted">{apexShortUrl}</p>
+              <Button asChild variant="outline" size="sm" fullWidth>
+                <a href={qrCustomizeUrl} target="_blank" rel="noopener noreferrer">
+                  <Icons name="ExternalLink" aria-hidden="true" className="size-3.5" />
+                  Customize &amp; Download
+                </a>
+              </Button>
             </div>
 
             <div className="space-y-3">

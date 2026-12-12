@@ -80,6 +80,10 @@ Applications live in `apps/` and shared libraries in `packages/`. Workspace glob
   Cloudflare Workers and an `apps/accounts/` relying party; Stage 01 holds auth tables in D1 (`DB`)
   and the `ACCOUNTS` service binding, with `ACCOUNTS_DIRECTORY` RPC, Google OAuth/APIs, `MEET_JOBS`
   Queue, and Workspace Events / cron landing in Stages 02–06.
+- `apps/qr/` is the URL and Wi-Fi QR code generator with an optional Material Design 3 Expressive
+  style (`qr.gdgs.jp`): React Router v7 SSR on Cloudflare Workers with no login, no D1 database,
+  and client-side QR rendering, PNG/SVG export, printable cards, and `?text=` deep-linking from
+  `apps/tinyurl/`.
 - `apps/agent/` is the knowledge-platform front door for Discord and Google Chat
   (`agent.gdgs.jp`, v2 Stage 05): a plain Cloudflare Worker (D1, KV, one `PendingSweeper`
   Durable Object, `WIKI` service binding) that verifies webhooks, links chat accounts to GDG
