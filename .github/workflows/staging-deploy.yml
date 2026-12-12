@@ -48,10 +48,11 @@ jobs:
           paths=()
           for app in apps/*/; do
             app=${app%/}
-            for entry in package.json wrangler.toml wrangler.jsonc migrations build .staging-bundle .open-next/assets; do
+            for entry in package.json wrangler.toml wrangler.jsonc migrations staging-seeds build .staging-bundle .open-next/assets; do
               [ -e "$app/$entry" ] && paths+=("$app/$entry")
             done
           done
+          [ -f .staging-manifest.json ] && paths+=(.staging-manifest.json)
           tar --exclude=node_modules --exclude='build/server/.dev.vars*' -czf "$RUNNER_TEMP/staging.tgz" \
             "${paths[@]}" apps/tinyurl-gateway/api apps/tinyurl-gateway/src apps/tinyurl-gateway/public \
             apps/tinyurl-gateway/vercel.json apps/tinyurl-gateway/tsconfig.json

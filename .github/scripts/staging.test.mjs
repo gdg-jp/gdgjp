@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { applicationBody } from "../../scripts/staging/access.mjs";
 import {
   classifySchema,
   composeImport,
   dependencyOrder,
+  firstPartyClientInsert,
+  firstPartyClientRows,
   issuerColumns,
   issuerRewriteSql,
+  migrationDrift,
   oauthRedirectRewriteSql,
   orderInserts,
   orderSelfReferences,
@@ -15,6 +22,7 @@ import {
   requiredResources,
   rewriteUrls,
   rewriteWorkerConfig,
+  routeHosts,
   slotFromLabel,
   splitStatements,
   sqlLiteral,
@@ -26,9 +34,13 @@ import {
 import { selectTargets } from "../../scripts/staging/select.mjs";
 import {
   RELYING_PARTY_APPS,
+  declaredSecretNames,
+  deployTargets,
   e2eEnvironment,
   parseJsonc,
+  readManifest,
   stagingApps,
+  writeManifest,
 } from "../../scripts/staging/staging.mjs";
 
 test("labels select exactly the three staging slots", () => {
@@ -188,8 +200,12 @@ test("required resources list every slot-owned name a config needs", () => {
   assert.deepEqual(
     requiredResources(
       {
+        name: "gdgjp-a",
         d1_databases: [{ database_name: "a-db" }],
-        kv_namespaces: [{ id: "kv1" }],
+        kv_namespaces: [
+          { binding: "CACHE", id: "kv1" },
+          { binding: "NEW_STORE", id: "00000000000000000000000000000000" },
+        ],
         r2_buckets: [{ bucket_name: "b" }],
         queues: {
           producers: [{ queue: "q" }],
@@ -198,10 +214,11 @@ test("required resources list every slot-owned name a config needs", () => {
         ai_search_namespaces: [{ namespace: "n" }],
       },
       "stg-2",
+      { kv1: "a-cache" },
     ),
     {
       d1: ["a-db-stg-2"],
-      kv: ["kv1"],
+      kv: ["a-cache-stg-2", "gdgjp-a-new-store-stg-2"],
       r2: ["b-stg-2"],
       queues: ["q-stg-2", "dlq-stg-2"],
       aiSearchNamespaces: ["n-stg-2"],
@@ -532,4 +549,161 @@ test("each slot sits behind one Access application for gdg-jp members and CI", (
     ],
   );
   assert.equal(body.policies[1].include[0]["github-organization"].name, "gdg-jp");
+});
+
+test("trigger bodies with CASE expressions stay one statement", () => {
+  const sql = `CREATE TRIGGER t AFTER UPDATE ON c WHEN NEW.x = 1 BEGIN
+  DELETE FROM v WHERE CASE WHEN json_valid(value) THEN 1 ELSE 0 END;
+  DELETE FROM w WHERE "end" = 'CASE';
+END;
+SELECT 1;`;
+  assert.deepEqual(splitStatements(sql), [sql.slice(0, sql.indexOf("\nSELECT")), "SELECT 1;"]);
+});
+
+test("every Accounts migration replays statement by statement", () => {
+  const directory = "apps/accounts/migrations";
+  const database = new DatabaseSync(":memory:");
+  try {
+    for (const file of readdirSorted(directory))
+      for (const statement of splitStatements(readFileSync(join(directory, file), "utf8")))
+        database.exec(statement);
+    const triggers = database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'developer_client%'",
+      )
+      .all()
+      .map(({ name }) => name);
+    assert.ok(triggers.includes("developer_client_revocation_purges_grants"));
+  } finally {
+    database.close();
+  }
+});
+
+function readdirSorted(directory) {
+  return readdirSync(directory)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+}
+
+test("Workers new to production take their hosts from their own routes", () => {
+  assert.deepEqual(
+    routeHosts({
+      name: "gdgjp-x",
+      routes: [{ pattern: "translate.gdgs.jp", custom_domain: true }, "x.gdgs.jp/*"],
+    }),
+    ["translate.gdgs.jp", "x.gdgs.jp"],
+  );
+  assert.throws(
+    () => routeHosts({ name: "gdgjp-x", routes: ["x.gdgs.jp/api/*"] }),
+    /staging maps hosts only/,
+  );
+  assert.deepEqual(routeHosts({ name: "gdgjp-x" }), []);
+});
+
+test("a migration changed or dropped after it was applied is drift", () => {
+  const files = { "0001_a.sql": "h1", "0002_b.sql": "h2" };
+  assert.deepEqual(
+    migrationDrift({ applied: ["0001_a.sql"], ledger: { "0001_a.sql": "h1" }, files }),
+    [],
+  );
+  assert.deepEqual(migrationDrift({ applied: ["0001_a.sql"], ledger: {}, files }), []);
+  assert.deepEqual(
+    migrationDrift({
+      applied: ["0001_a.sql", "0002_b.sql", "0003_pr_only.sql"],
+      ledger: { "0002_b.sql": "draft" },
+      files,
+    }),
+    ["0002_b.sql changed after it was applied", "0003_pr_only.sql is applied but not in this ref"],
+  );
+});
+
+test("first-party clients new in a PR get a slot row with slot redirects", () => {
+  const rows = firstPartyClientRows(
+    {
+      LIVE_TRANSLATE_CLIENT_ID: "live-translate",
+      LIVE_TRANSLATE_REDIRECT_URLS: "https://translate.stg1.gdgs.jp/api/auth/callback/gdgjp",
+      WIKI_CLIENT_ID: "wiki",
+    },
+    [
+      "LIVE_TRANSLATE_CLIENT_SECRET",
+      "WIKI_CLIENT_SECRET",
+      "GOOGLE_CLIENT_SECRET",
+      "BETTER_AUTH_SECRET",
+    ],
+    (name) =>
+      name === "GOOGLE_CLIENT_SECRET"
+        ? null
+        : name
+            .replace(/_CLIENT_SECRET$/, "")
+            .toLowerCase()
+            .replaceAll("_", "-"),
+  );
+  assert.deepEqual(rows, [
+    {
+      clientId: "live-translate",
+      secretName: "LIVE_TRANSLATE_CLIENT_SECRET",
+      redirectUris: ["https://translate.stg1.gdgs.jp/api/auth/callback/gdgjp"],
+    },
+  ]);
+  const { sql, params } = firstPartyClientInsert({
+    id: "id-1",
+    clientId: "live-translate",
+    secretHash: "hash",
+    redirectUris: rows[0].redirectUris,
+    now: "2026-12-12T00:00:00.000Z",
+  });
+  assert.match(sql, /ON CONFLICT\("clientId"\) DO NOTHING/);
+  assert.equal(params[1], "live-translate");
+  assert.deepEqual(JSON.parse(params[8]), ["https://translate.stg1.gdgs.jp/signin"]);
+  assert.equal(sql.split("?").length - 1, params.length);
+});
+
+test("apps a PR adds reach staging through the build manifest, validated", () => {
+  const source = mkdtempSync(join(tmpdir(), "gdgjp-staging-manifest-"));
+  try {
+    const app = join(source, "apps", "newapp");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, "package.json"), JSON.stringify({ name: "@gdgjp/newapp" }));
+    writeFileSync(
+      join(app, "wrangler.toml"),
+      'name = "gdgjp-newapp"\n[vars]\nAPP_URL = "https://new.gdgs.jp"\nIDP_CLIENT_ID = "newapp"\n',
+    );
+    writeFileSync(
+      join(app, ".dev.vars.example"),
+      '# Secrets\nRP_SESSION_SECRET=""\nIDP_CLIENT_SECRET=""\nAPP_URL=http://localhost\n  IDP_CLIENT_ID=newapp\n',
+    );
+    assert.deepEqual(declaredSecretNames(app, { APP_URL: "x", IDP_CLIENT_ID: "newapp" }), [
+      "IDP_CLIENT_SECRET",
+      "RP_SESSION_SECRET",
+    ]);
+    writeManifest(
+      [
+        {
+          app: "newapp",
+          workspace: "@gdgjp/newapp",
+          directory: app,
+          base: { vars: { APP_URL: "x", IDP_CLIENT_ID: "newapp" } },
+        },
+      ],
+      source,
+    );
+    const path = join(source, ".staging-manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    manifest.apps.push(
+      { app: "../escape", workspace: "@gdgjp/escape" },
+      { app: "missing", workspace: "@gdgjp/missing" },
+      { app: "accounts", workspace: "@gdgjp/accounts" },
+    );
+    manifest.declaredSecrets.newapp.push("bad name");
+    writeFileSync(path, JSON.stringify(manifest));
+    assert.deepEqual(readManifest(source).declaredSecrets, {
+      newapp: ["IDP_CLIENT_SECRET", "RP_SESSION_SECRET"],
+    });
+    const targets = deployTargets(source).map(({ app }) => app);
+    assert.equal(targets.at(-1), "newapp");
+    assert.equal(targets.filter((name) => name === "accounts").length, 1);
+    assert.ok(!targets.includes("../escape") && !targets.includes("missing"));
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+  }
 });
