@@ -431,7 +431,7 @@ export class Preview {
     return stdout.trim();
   }
 
-  codexConfig() {
+  mcpServer() {
     const args = [
       "run",
       "-i",
@@ -461,9 +461,14 @@ export class Preview {
       "--output-dir",
       "/tmp/playwright-mcp",
     ];
+    return { name: "browser", command: "docker", args, disabledTools: DISABLED_TOOLS };
+  }
+
+  codexConfig() {
+    const { command, args, disabledTools } = this.mcpServer();
     return [
       "-c",
-      'mcp_servers.browser.command="docker"',
+      `mcp_servers.browser.command=${JSON.stringify(command)}`,
       "-c",
       `mcp_servers.browser.args=${JSON.stringify(args)}`,
       "-c",
@@ -473,7 +478,7 @@ export class Preview {
       "-c",
       'mcp_servers.browser.default_tools_approval_mode="approve"',
       "-c",
-      `mcp_servers.browser.disabled_tools=${JSON.stringify(DISABLED_TOOLS)}`,
+      `mcp_servers.browser.disabled_tools=${JSON.stringify(disabledTools)}`,
     ];
   }
 

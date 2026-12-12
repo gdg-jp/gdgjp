@@ -170,9 +170,7 @@ export function rewriteWorkerConfig(
     return { ...rest, database_name: name, database_id: id };
   });
   output.kv_namespaces = (config.kv_namespaces ?? []).map((namespace) => {
-    const title = resources.kvTitles[namespace.id];
-    if (!title) throw new Error(`${config.name}: production KV ${namespace.id} has no title`);
-    const name = stagingName(title, slot);
+    const name = stagingName(kvTitle(namespace, config.name, resources.kvTitles), slot);
     const id = resources.kv[name];
     if (!id) throw new Error(`${config.name}: staging KV namespace ${name} does not exist`);
     const { preview_id: _preview, remote: _remote, ...rest } = namespace;
@@ -233,10 +231,30 @@ export function rewriteWorkerConfig(
   return output;
 }
 
-export function requiredResources(config, slot) {
+export function kvTitle(namespace, worker, kvTitles = {}) {
+  const title = kvTitles[namespace.id];
+  if (title) return title;
+  if (!namespace.binding) throw new Error(`${worker}: KV ${namespace.id} has no binding name`);
+  return `${worker}-${namespace.binding.toLowerCase().replaceAll("_", "-")}`;
+}
+
+export function routeHosts(config) {
+  const routes = [...(config.routes ?? []), ...(config.route ? [config.route] : [])];
+  return routes.map((route) => {
+    const pattern = typeof route === "string" ? route : route.pattern;
+    const [host, ...path] = pattern.split("/");
+    if (path.join("/") !== "*" && path.length > 0)
+      throw new Error(`${config.name}: route ${pattern} has a path; staging maps hosts only`);
+    return host;
+  });
+}
+
+export function requiredResources(config, slot, kvTitles = {}) {
   return {
     d1: (config.d1_databases ?? []).map(({ database_name }) => stagingName(database_name, slot)),
-    kv: (config.kv_namespaces ?? []).map(({ id }) => id),
+    kv: (config.kv_namespaces ?? []).map((namespace) =>
+      stagingName(kvTitle(namespace, config.name, kvTitles), slot),
+    ),
     r2: (config.r2_buckets ?? []).map(({ bucket_name }) => stagingName(bucket_name, slot)),
     queues: [
       ...new Set(
@@ -363,6 +381,15 @@ export function withoutWorkerTargets(config, names) {
   };
 }
 
+function triggerComplete(sql) {
+  const words =
+    sql
+      .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g, " ")
+      .match(/\b(?:CASE|END)\b/gi) ?? [];
+  const ends = words.filter((word) => word.toUpperCase() === "END").length;
+  return /\bEND\s*$/i.test(sql) && ends > words.length - ends;
+}
+
 export function splitStatements(sql) {
   const statements = [];
   let start = 0;
@@ -382,10 +409,12 @@ export function splitStatements(sql) {
       index = end < 0 ? sql.length : end + 1;
     } else if (char === "'" || char === '"') quote = char;
     else if (char === ";") {
-      const pending = sql.slice(start, index);
+      const pending = sql
+        .slice(start, index)
+        .replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/, "");
       if (
-        /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(pending) &&
-        !/\bEND\s*$/i.test(pending)
+        /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(pending) &&
+        !triggerComplete(pending)
       )
         continue;
       const statement = sql.slice(start, index + 1).trim();
@@ -603,4 +632,61 @@ export function issuerRewriteSql(columns, slot) {
     ({ table, column }) =>
       `UPDATE "${table}" SET "${column}" = '${issuer}' WHERE "${column}" = '${PRODUCTION_ISSUER}';`,
   );
+}
+
+export const MIGRATION_LEDGER = "_staging_migrations";
+
+export function migrationDrift({ applied, ledger, files }) {
+  const drift = [];
+  for (const name of applied) {
+    if (!(name in files)) drift.push(`${name} is applied but not in this ref`);
+    else if (ledger[name] && ledger[name] !== files[name])
+      drift.push(`${name} changed after it was applied`);
+  }
+  return drift;
+}
+
+export const FIRST_PARTY_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "offline_access",
+  `https://${ZONE}/scopes/chapters`,
+];
+
+export function firstPartyClientRows(vars, secretNames, clientIdForSecret) {
+  return secretNames.flatMap((name) => {
+    const prefix = /^([A-Z0-9_]+)_CLIENT_SECRET$/.exec(name)?.[1];
+    const clientId = prefix && clientIdForSecret(name);
+    const redirectUris = (vars[`${prefix}_REDIRECT_URLS`] ?? "")
+      .split(",")
+      .map((uri) => uri.trim())
+      .filter(Boolean);
+    return clientId && redirectUris.length ? [{ clientId, secretName: name, redirectUris }] : [];
+  });
+}
+
+export function firstPartyClientInsert({ id, clientId, secretHash, redirectUris, now }) {
+  return {
+    sql: `INSERT INTO "oauthClient" (
+  "id", "clientId", "clientSecret", "disabled", "skipConsent", "enableEndSession",
+  "subjectType", "scopes", "createdAt", "updatedAt", "name", "redirectUris",
+  "postLogoutRedirectUris", "tokenEndpointAuthMethod", "grantTypes",
+  "responseTypes", "applicationType", "public", "type", "requirePKCE"
+) VALUES (?, ?, ?, 0, 1, 1, 'public', ?, ?, ?, ?, ?, ?, 'client_secret_basic', ?, ?, 'web', 0, 'web', 1)
+ON CONFLICT("clientId") DO NOTHING`,
+    params: [
+      id,
+      clientId,
+      secretHash,
+      JSON.stringify(FIRST_PARTY_SCOPES),
+      now,
+      now,
+      `${clientId} (staging)`,
+      JSON.stringify(redirectUris),
+      JSON.stringify(redirectUris.map((uri) => new URL("/signin", new URL(uri).origin).toString())),
+      JSON.stringify(["authorization_code", "refresh_token"]),
+      JSON.stringify(["code"]),
+    ],
+  };
 }

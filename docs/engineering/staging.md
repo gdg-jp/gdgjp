@@ -13,7 +13,8 @@ every resource that holds state are its own.
 | Worker `gdgjp-x` | Worker `gdgjp-x-stg-N` |
 | D1, KV, R2, queue, workflow, AI Search, and Analytics Engine names | the same name with `-stg-N` appended |
 
-Hostnames come from the production Worker's live custom domains and routes. Vars come
+Hostnames come from the production Worker's live custom domains and routes, or from the
+Worker's own `routes` when production does not have it yet. Vars come
 from the built Worker config with `gdgs.jp` URLs moved into the slot, and every staging
 Worker has the var `STAGING_SLOT`. OAuth scope and claim URIs under
 `https://gdgs.jp/scopes/` and `/claims/` are identifiers and are not rewritten. Cron
@@ -33,6 +34,37 @@ environment `stg-N`.
 
 A slot runs `main` by default. Pushes to `main` redeploy every slot whose latest
 deployment is not a PR. Closing a PR returns its slots to `main`. Fork PRs are ignored.
+
+## What a pull request adds
+
+The build job writes `.staging-manifest.json` from the PR's own deploy target list and
+each app's `.dev.vars.example`. The deploy job reads it as data only: it adds Cloudflare
+apps that `main` does not list yet, whose names and directories it validates, and the
+secret names each app declares. Neither changes which scripts run.
+
+- **A new Worker** deploys with hosts from its `routes`. It has no production secrets or
+  vars to copy, so its secrets come from the names in its `.dev.vars.example` that are not
+  `[vars]`, classified as below. A declared name without a rule is skipped with a warning.
+- **A new D1 database or KV namespace** is created empty, and migrations run on it. A KV
+  namespace without a production copy is named `<worker>-<binding>-stg-N`. The nightly
+  sync skips resources production does not have yet. To start a new database with data,
+  add `apps/<app>/staging-seeds/<database name>.sql`; it runs once, after migrations, on a
+  database the deploy created or rebuilt empty.
+- **A new first-party client** of Accounts (`<APP>_CLIENT_SECRET` with `<APP>_CLIENT_ID` and
+  `<APP>_REDIRECT_URLS`) gets an `oauthClient` row in the slot after the deploy, when the
+  slot's copy has none. Its secret is derived as below, so the relying party can sign in.
+
+## Migrations that change
+
+Each slot database records, in `_staging_migrations`, the SHA-256 of every migration file
+it has applied. Before deploying, the slot compares that record and `d1_migrations` with
+the ref's migration files. A migration that was applied and has since changed (a PR edited
+it, or the slot moves to a ref with a different version) or that the ref does not have (a
+PR's migration after the slot returns to `main`) rebuilds that database: from a fresh
+production export when production has the database, otherwise empty. Data written in the
+slot is lost, and the export briefly blocks the production database as the nightly sync
+does. A migration applied before the slot kept a record is trusted at its current
+content.
 
 ## Production can only be deployed from main
 

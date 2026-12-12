@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
@@ -27,19 +28,24 @@ import {
 import { durableObjectWorkers, syncDurableObjects } from "./durable-objects.mjs";
 import {
   EXCLUDED_APPS,
+  MIGRATION_LEDGER,
   SLOTS,
   assertSlot,
   classifySchema,
   composeImport,
+  firstPartyClientInsert,
+  firstPartyClientRows,
   isStagingName,
   issuerColumns,
   issuerRewriteSql,
+  migrationDrift,
   oauthRedirectRewriteSql,
   orderInserts,
   planInsertOrder,
   requiredResources,
   rewriteUrls,
   rewriteWorkerConfig,
+  routeHosts,
   stagingHost,
   stagingName,
   withoutWorkerTargets,
@@ -76,6 +82,10 @@ export const RELYING_PARTY_APPS = [
 ];
 
 const BUNDLE_DIRECTORY = ".staging-bundle";
+const MANIFEST = ".staging-manifest.json";
+const APP_NAME = /^[a-z0-9][a-z0-9-]*$/;
+const WORKSPACE_NAME = /^@gdgjp\/[a-z0-9][a-z0-9-]*$/;
+const SECRET_NAME = /^[A-Z][A-Z0-9_]*$/;
 const COMPATIBILITY_DATE = "2026-07-25";
 const SOURCE = resolve(process.env.STAGING_SOURCE ?? TRUSTED_ROOT);
 
@@ -108,18 +118,81 @@ function readBaseConfig(directory) {
   return parseJsonc(readFileSync(join(directory, "wrangler.jsonc"), "utf8"));
 }
 
-export function stagingApps(source = SOURCE) {
-  return DEPLOY_TARGETS.filter(
+export function readManifest(source) {
+  const path = join(source, MANIFEST);
+  if (!existsSync(path)) return { apps: [], declaredSecrets: {} };
+  const manifest = JSON.parse(readFileSync(path, "utf8"));
+  const apps = (manifest.apps ?? []).filter(
+    ({ app, workspace }) =>
+      APP_NAME.test(app ?? "") &&
+      WORKSPACE_NAME.test(workspace ?? "") &&
+      existsSync(join(source, "apps", app, "package.json")),
+  );
+  const declaredSecrets = {};
+  for (const [app, names] of Object.entries(manifest.declaredSecrets ?? {}))
+    if (APP_NAME.test(app) && Array.isArray(names))
+      declaredSecrets[app] = names.filter((name) => SECRET_NAME.test(name ?? ""));
+  return { apps, declaredSecrets };
+}
+
+export function declaredSecretNames(directory, vars = {}) {
+  const example = join(directory, ".dev.vars.example");
+  if (!existsSync(example)) return [];
+  const names = [...readFileSync(example, "utf8").matchAll(/^\s*([A-Z][A-Z0-9_]*)\s*=/gm)].map(
+    (match) => match[1],
+  );
+  return [...new Set(names)].filter((name) => !(name in vars)).sort();
+}
+
+export function deployTargets(source = SOURCE) {
+  const trusted = DEPLOY_TARGETS.filter(
     ({ provider, app }) => provider === "cloudflare" && !EXCLUDED_APPS.has(app),
-  ).map(({ app, workspace }) => {
+  ).map(({ app, workspace }) => ({ app, workspace }));
+  const known = new Set(trusted.map(({ app }) => app));
+  const added = readManifest(source).apps.filter(
+    ({ app }) => !known.has(app) && !EXCLUDED_APPS.has(app),
+  );
+  return [...trusted, ...added.map(({ app, workspace }) => ({ app, workspace }))];
+}
+
+export function stagingApps(source = SOURCE) {
+  const { declaredSecrets } = readManifest(source);
+  return deployTargets(source).map(({ app, workspace }) => {
     const directory = join(source, "apps", app);
     const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
     const base = readBaseConfig(directory);
     const migrateDatabases = [
       ...(manifest.scripts?.["migrate:remote"] ?? "").matchAll(/d1 migrations apply (\S+)/g),
     ].map((match) => match[1]);
-    return { app, workspace, directory, worker: base.name, base, migrateDatabases };
+    return {
+      app,
+      workspace,
+      directory,
+      worker: base.name,
+      base,
+      migrateDatabases,
+      declaredSecrets: declaredSecrets[app] ?? [],
+    };
   });
+}
+
+export function writeManifest(apps, source = SOURCE) {
+  writeFileSync(
+    join(source, MANIFEST),
+    `${JSON.stringify(
+      {
+        apps: apps.map(({ app, workspace }) => ({ app, workspace })),
+        declaredSecrets: Object.fromEntries(
+          apps.map(({ app, directory, base }) => [
+            app,
+            declaredSecretNames(directory, base.vars ?? {}),
+          ]),
+        ),
+      },
+      null,
+      2,
+    )}\n`,
+  );
 }
 
 function bundleEntry(directory) {
@@ -153,6 +226,7 @@ export function sourceConfig(app, { requireBuild = true } = {}) {
 }
 
 export function build(apps = stagingApps()) {
+  writeManifest(apps);
   run("pnpm", ["--filter", "@gdgjp/design-system", "build"], { cwd: SOURCE });
   const workspaces = apps
     .filter(({ app }) => app !== "live-checkin")
@@ -214,12 +288,13 @@ async function productionVars(worker) {
   );
 }
 
-async function productionSecretNames(workers) {
+async function productionSecretNames(workers, existing) {
   const names = {};
   for (const worker of workers)
-    names[worker] = (await accountApi(`/workers/scripts/${worker}/secrets`)).map(
-      ({ name }) => name,
-    );
+    names[worker] =
+      existing && !existing.has(worker)
+        ? []
+        : (await accountApi(`/workers/scripts/${worker}/secrets`)).map(({ name }) => name);
   return names;
 }
 
@@ -238,6 +313,7 @@ async function inventory() {
     kvTitles: Object.fromEntries(namespaces.map(({ id, title }) => [id, title])),
     r2,
     queues,
+    emptyD1: new Set(),
   };
 }
 
@@ -260,16 +336,20 @@ async function ensureResources(slot, apps) {
   const current = await inventory();
   let aiSearchNamespaces;
   for (const app of apps) {
-    const needed = requiredResources(sourceConfig(app, { requireBuild: false }).config, slot);
+    const needed = requiredResources(
+      sourceConfig(app, { requireBuild: false }).config,
+      slot,
+      current.kvTitles,
+    );
     for (const name of needed.d1)
       if (!current.d1[name]) {
         log(`create D1 ${name}`);
         current.d1[name] = (
           await accountApi("/d1/database", { method: "POST", body: { name } })
         ).uuid;
+        current.emptyD1.add(name);
       }
-    for (const productionId of needed.kv) {
-      const title = stagingName(current.kvTitles[productionId], slot);
+    for (const title of needed.kv) {
       if (!current.kv[title]) {
         log(`create KV ${title}`);
         const created = await accountApi("/storage/kv/namespaces", {
@@ -537,6 +617,10 @@ export async function sync(slots, apps = stagingApps()) {
     for (const app of apps) {
       const config = sourceConfig(app, { requireBuild: false }).config;
       for (const { database_name } of config.d1_databases ?? []) {
+        if (!current.d1[database_name]) {
+          log(`skip D1 ${database_name}: it does not exist in production yet`);
+          continue;
+        }
         log(`export D1 ${database_name}`);
         const exported = await exportDatabase(app, database_name, current, scratch);
         for (const slot of slots)
@@ -544,6 +628,10 @@ export async function sync(slots, apps = stagingApps()) {
         rmSync(exported.importFile);
       }
       for (const { id } of config.kv_namespaces ?? []) {
+        if (!current.kvTitles[id]) {
+          log(`skip KV ${id}: it does not exist in production yet`);
+          continue;
+        }
         const entries = UNCOPIED_KV_TITLES.has(current.kvTitles[id]) ? [] : await readNamespace(id);
         for (const slot of slots) await replaceNamespace(id, entries, slot, current);
       }
@@ -602,44 +690,57 @@ async function configSecrets(app, slot, current) {
   };
 }
 
-export async function secretPlan(slot, apps, current) {
+export async function secretPlan(slot, apps, current, existing) {
   const root = rootSecret();
   const external = allExternalSecrets();
-  const names = await productionSecretNames(apps.map(({ worker }) => worker));
+  const names = await productionSecretNames(
+    apps.map(({ worker }) => worker),
+    existing ?? (await workerScripts()),
+  );
   const plans = {};
   for (const app of apps) {
+    const production = names[app.worker];
+    const declared = (app.declaredSecrets ?? []).filter((name) => !production.includes(name));
     const plan = stagingSecretsFor({
       worker: app.worker,
       slot,
-      productionSecrets: names[app.worker],
+      productionSecrets: [...production, ...declared],
       vars: app.base.vars ?? {},
       root,
       external: externalValues(app.worker, external),
       config: await configSecrets(app, slot, current),
     });
-    if (plan.unknown.length)
+    const unknownProduction = plan.unknown.filter((name) => production.includes(name));
+    if (unknownProduction.length)
       throw new Error(
-        `${app.worker} has production secrets with no staging rule: ${plan.unknown.join(", ")}. Classify them in scripts/staging/secrets.mjs.`,
+        `${app.worker} has production secrets with no staging rule: ${unknownProduction.join(", ")}. Classify them in scripts/staging/secrets.mjs.`,
+      );
+    const unknownDeclared = plan.unknown.filter((name) => !production.includes(name));
+    if (unknownDeclared.length)
+      log(
+        `::warning::${app.worker}: ${unknownDeclared.join(", ")} from .dev.vars.example have no staging rule and are not set; classify them in scripts/staging/secrets.mjs if the Worker needs them`,
       );
     for (const name of plan.missingExternal)
       log(
         `::warning::${app.worker}: ${name} has no staging value; set the ${externalKey(app.worker, name)} secret in the staging environment and pass it to the deploy step in .github/workflows/staging-deploy.yml`,
       );
-    plans[app.worker] = plan;
+    plans[app.worker] = { ...plan, secretNames: [...production, ...declared] };
   }
   return plans;
 }
 
-export async function stagingConfigs(slot, apps, current, plans = {}) {
+export async function stagingConfigs(slot, apps, current, { plans = {}, existing } = {}) {
   const hosts = await productionHosts();
+  const workers = existing ?? (await workerScripts());
   const workerNames = new Set(stagingApps().map(({ worker }) => worker));
   const resources = current ?? (await inventory());
   const configs = [];
   for (const app of apps) {
     const { config, directory } = sourceConfig(app, { requireBuild: !!plans[app.worker] });
-    const extraVars = config.keep_vars ? await productionVars(app.worker) : {};
-    const workerHosts = hosts[app.worker] ?? [];
-    if (!workerHosts.length) throw new Error(`${app.worker} has no production domain or route`);
+    const inProduction = workers.has(app.worker);
+    const extraVars = config.keep_vars && inProduction ? await productionVars(app.worker) : {};
+    const workerHosts = hosts[app.worker] ?? routeHosts(config);
+    if (!workerHosts.length) throw new Error(`${app.worker} has no domain or route`);
     configs.push({
       app,
       directory,
@@ -659,7 +760,116 @@ export async function stagingConfigs(slot, apps, current, plans = {}) {
   return configs;
 }
 
-function deployOne(slot, { app, directory, config }, secrets, { migrate = true } = {}) {
+function sha256(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function migrationFiles(app, productionName) {
+  const database = (app.base.d1_databases ?? []).find(
+    ({ database_name }) => database_name === productionName,
+  );
+  const directory = join(app.directory, database?.migrations_dir ?? "migrations");
+  if (!existsSync(directory)) return {};
+  return Object.fromEntries(
+    readdirSync(directory)
+      .filter((file) => file.endsWith(".sql"))
+      .sort()
+      .map((file) => [file, sha256(readFileSync(join(directory, file), "utf8"))]),
+  );
+}
+
+async function appliedMigrations(databaseId) {
+  const [table] = await d1Query(
+    databaseId,
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'",
+  );
+  if (!table) return [];
+  return (await d1Query(databaseId, "SELECT name FROM d1_migrations ORDER BY id")).map(
+    ({ name }) => name,
+  );
+}
+
+function createLedger(databaseId) {
+  return d1Query(
+    databaseId,
+    `CREATE TABLE IF NOT EXISTS "${MIGRATION_LEDGER}" ("name" TEXT PRIMARY KEY, "sha256" TEXT NOT NULL)`,
+  );
+}
+
+async function migrationLedger(databaseId) {
+  await createLedger(databaseId);
+  return Object.fromEntries(
+    (await d1Query(databaseId, `SELECT "name", "sha256" FROM "${MIGRATION_LEDGER}"`)).map(
+      ({ name, sha256 }) => [name, sha256],
+    ),
+  );
+}
+
+async function recordMigrations(databaseId, files) {
+  await createLedger(databaseId);
+  const applied = new Set(await appliedMigrations(databaseId));
+  const rows = Object.entries(files).filter(([name]) => applied.has(name));
+  for (let index = 0; index < rows.length; index += 40) {
+    const batch = rows.slice(index, index + 40);
+    await d1Query(
+      databaseId,
+      `INSERT INTO "${MIGRATION_LEDGER}" ("name", "sha256") VALUES ${batch.map(() => "(?, ?)").join(", ")}
+ON CONFLICT("name") DO UPDATE SET "sha256" = excluded."sha256"`,
+      batch.flat(),
+    );
+  }
+}
+
+async function rebuildDatabase(app, productionName, slot, current, apps) {
+  const target = stagingName(productionName, slot);
+  if (!isStagingName(target, slot)) throw new Error(`Refusing to replace ${target}`);
+  if (current.d1[productionName]) {
+    const scratch = mkdtempSync(join(tmpdir(), `gdgjp-${slot}-rebuild-`));
+    try {
+      log(`rebuild D1 ${target} from production`);
+      const exported = await exportDatabase(app, productionName, current, scratch);
+      await replaceDatabase(productionName, exported, slot, current, apps, scratch);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    return;
+  }
+  log(`rebuild D1 ${target} empty; production has no ${productionName}`);
+  if (current.d1[target])
+    await accountApi(`/d1/database/${current.d1[target]}`, { method: "DELETE" });
+  current.d1[target] = (
+    await accountApi("/d1/database", { method: "POST", body: { name: target } })
+  ).uuid;
+  current.emptyD1.add(target);
+}
+
+async function prepareDatabases(slot, app, current, apps) {
+  const prepared = [];
+  for (const productionName of app.migrateDatabases) {
+    const target = stagingName(productionName, slot);
+    const files = migrationFiles(app, productionName);
+    if (current.d1[target]) {
+      const drift = migrationDrift({
+        applied: await appliedMigrations(current.d1[target]),
+        ledger: await migrationLedger(current.d1[target]),
+        files,
+      });
+      if (drift.length) {
+        log(`${target}: ${drift.join("; ")}`);
+        await rebuildDatabase(app, productionName, slot, current, apps);
+      }
+    }
+    prepared.push({ productionName, target, files });
+  }
+  return prepared;
+}
+
+function seedFile(app, productionName) {
+  const path = join(app.directory, "staging-seeds", `${productionName}.sql`);
+  return existsSync(path) ? path : null;
+}
+
+async function deployOne(slot, { app, directory, config }, secrets, current, databases = []) {
   const configPath = join(directory, `wrangler.${slot}.json`);
   writeFileSync(configPath, JSON.stringify(config, null, 2));
   const scratch = mkdtempSync(join(tmpdir(), `gdgjp-${slot}-secrets-`));
@@ -671,22 +881,46 @@ function deployOne(slot, { app, directory, config }, secrets, { migrate = true }
       args.push("--secrets-file", secretsPath);
     }
     wrangler(args, { cwd: directory });
-    for (const database of migrate ? app.migrateDatabases : [])
-      wrangler(
-        [
-          "d1",
-          "migrations",
-          "apply",
-          stagingName(database, slot),
-          "--remote",
-          "--config",
-          configPath,
-        ],
-        { cwd: directory, env: { CI: "true" } },
-      );
+    for (const { productionName, target, files } of databases) {
+      wrangler(["d1", "migrations", "apply", target, "--remote", "--config", configPath], {
+        cwd: directory,
+        env: { CI: "true" },
+      });
+      const seed = seedFile(app, productionName);
+      if (seed && current.emptyD1.has(target)) {
+        log(`seed D1 ${target} from ${app.app}/staging-seeds`);
+        wrangler(["d1", "execute", target, "--remote", "--file", seed, "--yes"], {
+          cwd: directory,
+        });
+      }
+      current.emptyD1.delete(target);
+      await recordMigrations(current.d1[target], files);
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     rmSync(configPath, { force: true });
+  }
+}
+
+async function ensureFirstPartyClients(slot, configs, plans, current) {
+  const accounts = configs.find(({ app }) => app.app === "accounts");
+  const database = current.d1[stagingName("gdgjp-accounts-db", slot)];
+  if (!accounts || !database) return;
+  const root = rootSecret();
+  const vars = accounts.config.vars ?? {};
+  const rows = firstPartyClientRows(vars, plans["gdgjp-accounts"]?.secretNames ?? [], (name) =>
+    clientIdForSecret(name, "gdgjp-accounts", accounts.app.base.vars),
+  );
+  const now = new Date().toISOString();
+  for (const { clientId, redirectUris } of rows) {
+    const { sql, params } = firstPartyClientInsert({
+      id: randomUUID(),
+      clientId,
+      secretHash: hashClientSecret(deriveSecret(root, slot, `client:${clientId}`)),
+      redirectUris,
+      now,
+    });
+    await d1Query(database, sql, params);
   }
 }
 
@@ -735,19 +969,21 @@ export async function deploy(slot, apps = stagingApps()) {
   assertSlot(slot);
   if (SOURCE !== TRUSTED_ROOT) removeUntrustedEnvironment(join(SOURCE, "apps"));
   const current = await ensureResources(slot, apps);
-  const plans = await secretPlan(slot, apps, current);
-  const configs = await stagingConfigs(slot, apps, current, plans);
+  const databases = {};
+  for (const app of apps) databases[app.worker] = await prepareDatabases(slot, app, current, apps);
   const existing = await workerScripts();
+  const plans = await secretPlan(slot, apps, current, existing);
+  const configs = await stagingConfigs(slot, apps, current, { plans, existing });
   for (const entry of configs) {
     const missing = workerTargets(entry.config).filter((name) => !existing.has(name));
     if (!missing.length) continue;
     log(`bootstrap ${entry.config.name} without bindings to ${missing.join(", ")}`);
     try {
-      deployOne(
+      await deployOne(
         slot,
         { ...entry, config: withoutWorkerTargets(entry.config, missing) },
         plans[entry.app.worker].secrets,
-        { migrate: false },
+        current,
       );
       existing.add(entry.config.name);
     } catch (error) {
@@ -761,7 +997,13 @@ export async function deploy(slot, apps = stagingApps()) {
     for (const entry of pending) {
       log(`deploy ${entry.config.name} (attempt ${attempt})`);
       try {
-        deployOne(slot, entry, plans[entry.app.worker].secrets);
+        await deployOne(
+          slot,
+          entry,
+          plans[entry.app.worker].secrets,
+          current,
+          databases[entry.app.worker],
+        );
       } catch (error) {
         log(error.message);
         failed.push(entry);
@@ -773,6 +1015,7 @@ export async function deploy(slot, apps = stagingApps()) {
     throw new Error(
       `Staging deploy failed for ${pending.map(({ config }) => config.name).join(", ")}`,
     );
+  await ensureFirstPartyClients(slot, configs, plans, current);
   deployGateway(slot);
 }
 

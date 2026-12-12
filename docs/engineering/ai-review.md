@@ -5,11 +5,23 @@ before they merge. Only the `main` ruleset's bypass actors can merge without it.
 status passes after at least one GDG-chan review has run on the pull request and GDG-chan
 has confirmed every finding from every review on it resolved.
 
-GDG-chan runs Codex CLI on GitHub-hosted runners with `gpt-6.2-astra` at `medium`
-reasoning effort. The model and effort are fixed in
-[`ai-review.yml`](../../.github/workflows/ai-review.yml) and the UI fuzz workflow, so changing
-them takes a reviewed pull request; no repository variable overrides them. It signs in with a ChatGPT account through the
-[AI login workflow](../../.github/workflows/ai-login.yml).
+GDG-chan runs an agent CLI on GitHub-hosted runners. Two repository variables pick it:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CODE_REVIEW_AI_MODEL` | `claude-fable-5-2` | Model name. `gpt-*` / `codex-*` runs Codex CLI, `claude-*` runs Claude Code, `gemini-*` runs Antigravity CLI. Prefix `codex:`, `claude:`, or `antigravity:` to choose the CLI yourself (for example `antigravity:claude-opus-5-5`). |
+| `CODE_REVIEW_AI_EFFORT` | `medium` | Reasoning effort passed to the CLI (`low`, `medium`, `high`, `xhigh`, ...). |
+
+Each CLI signs in its own way:
+
+| CLI | Sign-in |
+| --- | --- |
+| Codex | A ChatGPT account through the [AI login workflow](../../.github/workflows/ai-login.yml). |
+| Claude Code | The `CLAUDE_CODE_OAUTH_TOKEN` secret of the `ai-review` environment (create it with `claude setup-token`). |
+| Antigravity | A Google account through the AI login workflow with `provider` = `antigravity`: open the URL the run prints, sign in, then run the workflow again with the authorization code in `code`. The waiting run finishes the login and stores it like the Codex login. |
+
+Every CLI reads the checkout without write tools, and its shell runs in a sandbox without
+network access. Only Codex keeps its session between runs on the same pull request.
 
 ## Using it on a pull request
 
@@ -42,6 +54,8 @@ no event for reactions, so after reacting, comment `/ai-review` to have GDG-chan
 | pending, "The pull request that reviewed this commit is closed" | A closed pull request's success is withdrawn from its head commit. |
 | success | At least one review ran and all of its findings are resolved. |
 | error, "Codex is not signed in" | Run the AI login workflow. |
+| error, "Claude is not signed in" | Set the `CLAUDE_CODE_OAUTH_TOKEN` secret. |
+| error, "Antigravity is not signed in" | Run the AI login workflow with `provider` = `antigravity`. |
 | error, "Codex agent failed" | Read the linked run; comment `/ai-review` or re-add the label to retry. |
 
 ## Checking the app in a browser
