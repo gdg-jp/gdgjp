@@ -30,10 +30,13 @@ import {
 import { useTransientValue, useValueChange } from "@gdgjp/gdg-lib/react";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
+import type { ActiveAudioSource, AudioInputDeviceOption } from "~/features/audio/capture";
 import {
   type AudienceDisplaySettings,
   type AudioSourceType,
+  type BidirectionalInputRouting,
   type BidirectionalSettings,
+  type DirectionAudioSourceConfig,
   MAX_VAD_THRESHOLD,
   MIN_VAD_THRESHOLD,
   type ScreenViewPreset,
@@ -56,6 +59,15 @@ export interface TranslationSettingsSheetProps {
   hasActivePipeline: boolean;
   audioSource: AudioSourceType;
   micSupported: boolean;
+  tabSupported?: boolean;
+  devices?: AudioInputDeviceOption[];
+  selectedDeviceId?: string;
+  additionalMicIds?: string[];
+  activeSources?: ActiveAudioSource[];
+  onToggleAdditionalMic?: (deviceId: string) => void;
+  onAddLiveMicSource?: (deviceId: string, direction?: "shared" | "toA" | "toB") => void;
+  onAddLiveTabSource?: (direction?: "shared" | "toA" | "toB") => void;
+  onRemoveLiveSource?: (sourceId: string) => void;
   inputLevel: number;
   vadSettings: VadSettings;
   vadSpeaking: boolean;
@@ -83,6 +95,15 @@ export function TranslationSettingsSheet({
   hasActivePipeline,
   audioSource,
   micSupported,
+  tabSupported = false,
+  devices = [],
+  selectedDeviceId = "",
+  additionalMicIds = [],
+  activeSources = [],
+  onToggleAdditionalMic,
+  onAddLiveMicSource,
+  onAddLiveTabSource,
+  onRemoveLiveSource,
   inputLevel,
   vadSettings,
   vadSpeaking,
@@ -101,6 +122,7 @@ export function TranslationSettingsSheet({
   onStopRoomShare,
 }: TranslationSettingsSheetProps) {
   const [activeTab, setActiveTab] = useState<SettingsSheetTab>(initialTab);
+  const [liveMicCandidate, setLiveMicCandidate] = useState<string>("");
   const [copiedTarget, showCopied] = useTransientValue<string>(2000);
 
   useValueChange(open, () => {
@@ -116,6 +138,29 @@ export function TranslationSettingsSheet({
   const voiceDetectedNow = inputLevel >= vadSettings.threshold;
   const langALabel = getLanguageLabel(bidirectional.languageA);
   const langBLabel = getLanguageLabel(bidirectional.languageB);
+  const isSplitBidirectional =
+    bidirectional.mode === "bidirectional" && bidirectional.inputRouting === "split";
+  const selectableDevices = devices.filter((device) => device.deviceId.trim().length > 0);
+  const extraMicCandidates = selectableDevices.filter(
+    (device) => !(audioSource === "mic" && device.deviceId === selectedDeviceId),
+  );
+  const selectedLiveMicId =
+    (liveMicCandidate && selectableDevices.some((item) => item.deviceId === liveMicCandidate)
+      ? liveMicCandidate
+      : undefined) ??
+    selectableDevices.find(
+      (item) => !activeSources.some((src) => src.kind === "mic" && src.deviceId === item.deviceId),
+    )?.deviceId ??
+    selectableDevices[0]?.deviceId ??
+    "";
+  const cfgToA: DirectionAudioSourceConfig = bidirectional.inputToA ?? {
+    source: "mic",
+    deviceId: "",
+  };
+  const cfgToB: DirectionAudioSourceConfig = bidirectional.inputToB ?? {
+    source: "mic",
+    deviceId: "",
+  };
 
   const handleCopy = async (label: string, url: string) => {
     if (typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -330,6 +375,128 @@ export function TranslationSettingsSheet({
                 />
               </div>
             )}
+
+            <div className="space-y-3 rounded-lg border border-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold">
+                  複数マイク・他タブの同時入力（ミックス）
+                </span>
+                {activeSources.length > 0 && (
+                  <Badge tone="info">稼働中: {activeSources.length} 件</Badge>
+                )}
+              </div>
+              <p className="text-xs text-muted">
+                複数本の会場マイクや他タブ音声（オンライン配信など）をリアルタイムにミックスして同時に文字起こし・翻訳できます。
+              </p>
+
+              {isSplitBidirectional ? (
+                <p className="text-xs text-muted">
+                  現在「双方向・画面」タブで方向別入力が選択されているため、入力ソースの指定はそちらから行えます。
+                </p>
+              ) : !hasActivePipeline ? (
+                <div className="space-y-2.5">
+                  {extraMicCandidates.length > 0 ? (
+                    extraMicCandidates.map((device) => {
+                      const enabled = additionalMicIds.includes(device.deviceId);
+                      return (
+                        <div
+                          key={device.deviceId}
+                          className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <span className="block truncate text-sm font-medium">
+                              {device.label}
+                            </span>
+                            <span className="text-xs text-muted">開始時に同時ミックス</span>
+                          </div>
+                          <Switch
+                            checked={enabled}
+                            onCheckedChange={() => onToggleAdditionalMic?.(device.deviceId)}
+                            aria-label={`追加マイク ${device.label} を同時に使用`}
+                          />
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="text-xs text-muted">
+                      追加できる他マイクが見つかりません。セッション開始後にはこの画面から別のタブ音声やマイクを後から追加することもできます。
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {activeSources.length > 0 && (
+                    <ul className="space-y-2" aria-label="接続中の音声入力一覧">
+                      {activeSources.map((src) => (
+                        <li
+                          key={src.id}
+                          className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Icons
+                              name={src.kind === "mic" ? "Mic" : "MonitorCheck"}
+                              size={14}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate font-medium">{src.label}</span>
+                          </div>
+                          {activeSources.length > 1 && onRemoveLiveSource && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="lt-touch-target shrink-0"
+                              aria-label={`${src.label} を切断`}
+                              onClick={() => onRemoveLiveSource(src.id)}
+                            >
+                              外す
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {tabSupported && onAddLiveTabSource && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="lt-touch-target gap-1.5"
+                        onClick={() => onAddLiveTabSource("shared")}
+                      >
+                        <Icons name="MonitorCheck" size={14} aria-hidden="true" />
+                        他タブ音声を追加
+                      </Button>
+                    )}
+                    {selectableDevices.length > 0 && selectedLiveMicId && onAddLiveMicSource && (
+                      <div className="flex flex-1 items-center gap-2">
+                        <Select value={selectedLiveMicId} onValueChange={setLiveMicCandidate}>
+                          <SelectTrigger aria-label="追加するマイクを選択">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectableDevices.map((device) => (
+                              <SelectItem key={device.deviceId} value={device.deviceId}>
+                                {device.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="lt-touch-target shrink-0 gap-1"
+                          onClick={() => onAddLiveMicSource(selectedLiveMicId, "shared")}
+                        >
+                          <Icons name="Mic" size={14} aria-hidden="true" />
+                          追加
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </TabsContent>
 
           <TabsContent value="bidirectional" className="mt-4 space-y-5">
@@ -391,24 +558,151 @@ export function TranslationSettingsSheet({
                     </FormField>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <label htmlFor="lt-auto-pause-opposite" className="text-sm font-medium">
-                        発話中の逆方向セッションを自動休止
-                      </label>
-                      <p className="text-xs text-muted">
-                        一方の言語の翻訳が確定・継続している間は反対方向への音声送信を抑え、余韻後や言語切り替わり時に即座に復帰します。
-                      </p>
+                  <FormField
+                    label="入力の割り当て"
+                    description="1つの音声入力を言語で自動切替するか、翻訳先ごとに入力ソースを分けるかを選べます。"
+                  >
+                    <ToggleGroup
+                      type="single"
+                      className="lt-toggle-group w-full"
+                      aria-label="双方向 入力の割り当て"
+                      value={bidirectional.inputRouting ?? "shared"}
+                      disabled={hasActivePipeline}
+                      onValueChange={(value) => {
+                        if (value === "shared" || value === "split") {
+                          onUpdateBidirectionalSettings({
+                            inputRouting: value as BidirectionalInputRouting,
+                          });
+                        }
+                      }}
+                    >
+                      <ToggleGroupItem value="shared" className="lt-touch-target flex-1 px-3">
+                        共通入力（自動切替）
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="split" className="lt-touch-target flex-1 px-3">
+                        方向別に入力を分ける
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  </FormField>
+
+                  {isSplitBidirectional ? (
+                    <div className="space-y-3 rounded-md border border-border p-3">
+                      {[
+                        {
+                          key: "toA" as const,
+                          title: `${langALabel} へ翻訳する入力（例: 英語登壇・配信タブ → ${langALabel}）`,
+                          config: cfgToA,
+                          onChange: (patch: Partial<DirectionAudioSourceConfig>) =>
+                            onUpdateBidirectionalSettings({
+                              inputToA: { ...cfgToA, ...patch },
+                            }),
+                        },
+                        {
+                          key: "toB" as const,
+                          title: `${langBLabel} へ翻訳する入力（例: 日本語会場マイク → ${langBLabel}）`,
+                          config: cfgToB,
+                          onChange: (patch: Partial<DirectionAudioSourceConfig>) =>
+                            onUpdateBidirectionalSettings({
+                              inputToB: { ...cfgToB, ...patch },
+                            }),
+                        },
+                      ].map((row) => (
+                        <div
+                          key={row.key}
+                          className="space-y-2 border-b border-border pb-3 last:border-b-0 last:pb-0"
+                        >
+                          <span className="block text-xs font-semibold">{row.title}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ToggleGroup
+                              type="single"
+                              className="lt-toggle-group"
+                              aria-label={`${row.key === "toA" ? langALabel : langBLabel}向け 音声ソース`}
+                              value={row.config.source}
+                              disabled={hasActivePipeline}
+                              onValueChange={(value) => {
+                                if (value === "mic" || value === "tab") {
+                                  row.onChange({ source: value });
+                                }
+                              }}
+                            >
+                              <ToggleGroupItem value="mic" className="lt-touch-target px-3 text-xs">
+                                マイク
+                              </ToggleGroupItem>
+                              <ToggleGroupItem
+                                value="tab"
+                                className="lt-touch-target px-3 text-xs"
+                                disabled={!tabSupported || hasActivePipeline}
+                              >
+                                他タブ音声
+                              </ToggleGroupItem>
+                            </ToggleGroup>
+
+                            {row.config.source === "mic" && (
+                              <div className="min-w-44 flex-1">
+                                <Select
+                                  value={row.config.deviceId || "__default__"}
+                                  onValueChange={(value) =>
+                                    row.onChange({ deviceId: value === "__default__" ? "" : value })
+                                  }
+                                  disabled={hasActivePipeline || selectableDevices.length === 0}
+                                >
+                                  <SelectTrigger
+                                    aria-label={`${row.key === "toA" ? langALabel : langBLabel}向け マイクデバイス`}
+                                  >
+                                    <SelectValue placeholder="既定のマイク" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="__default__">
+                                      自動割り当て（既定）
+                                    </SelectItem>
+                                    {selectableDevices.map((device) => (
+                                      <SelectItem key={device.deviceId} value={device.deviceId}>
+                                        {device.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+
+                      {cfgToA.source === "mic" &&
+                        cfgToB.source === "mic" &&
+                        cfgToA.deviceId &&
+                        cfgToA.deviceId === cfgToB.deviceId && (
+                          <Alert tone="warning" title="同じマイクが両方向に設定されています">
+                            物理的に別々のマイクデバイス、または一方を他タブ音声に設定すると混線せずに翻訳できます。
+                          </Alert>
+                        )}
+
+                      {cfgToA.source === "tab" && cfgToB.source === "tab" && (
+                        <Alert tone="info" title="両方とも他タブ音声が選ばれています">
+                          開始時に1つ目のタブを選択し、直後にヘッダーの接続ボタンから2つ目のタブを選択してください。
+                        </Alert>
+                      )}
                     </div>
-                    <Switch
-                      id="lt-auto-pause-opposite"
-                      checked={bidirectional.autoPauseOppositeDirection}
-                      onCheckedChange={(checked) =>
-                        onUpdateBidirectionalSettings({ autoPauseOppositeDirection: checked })
-                      }
-                      aria-label="発話中の逆方向セッションを自動休止"
-                    />
-                  </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <label htmlFor="lt-auto-pause-opposite" className="text-sm font-medium">
+                          発話中の逆方向セッションを自動休止
+                        </label>
+                        <p className="text-xs text-muted">
+                          一方の言語の翻訳が確定・継続している間は反対方向への音声送信を抑え、余韻後や言語切り替わり時に即座に復帰します。
+                        </p>
+                      </div>
+                      <Switch
+                        id="lt-auto-pause-opposite"
+                        checked={bidirectional.autoPauseOppositeDirection}
+                        onCheckedChange={(checked) =>
+                          onUpdateBidirectionalSettings({ autoPauseOppositeDirection: checked })
+                        }
+                        aria-label="発話中の逆方向セッションを自動休止"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>

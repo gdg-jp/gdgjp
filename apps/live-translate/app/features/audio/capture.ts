@@ -30,7 +30,23 @@ export interface MediaDevicesLike {
   getDisplayMedia?: (options?: DisplayMediaStreamOptions) => Promise<MediaStream>;
 }
 
+export interface NamedMediaStream {
+  id: string;
+  stream: MediaStream;
+}
+
+export interface ActiveAudioSource {
+  id: string;
+  kind: "mic" | "tab";
+  label: string;
+  deviceId?: string;
+  direction?: "shared" | "toA" | "toB";
+}
+
 export interface AudioWorkletPipelineHandle {
+  addStream: (sourceId: string, stream: MediaStream) => void;
+  removeStream: (sourceId: string) => void;
+  getSourceIds: () => string[];
   stop: () => Promise<void>;
 }
 
@@ -38,6 +54,7 @@ export interface AudioWorkletPipelineCallbacks {
   onPcmChunk: (base64Pcm: string, rmsLevel?: number) => void;
   onLevel: (level: number) => void;
   onTrackEnded: () => void;
+  onSourceEnded?: (sourceId: string, remainingSourceCount: number) => void;
 }
 
 export function isTabAudioCaptureSupported(mediaDevices?: MediaDevicesLike | null): boolean {
@@ -163,8 +180,14 @@ export async function captureTabAudio(
   return new MediaStream(audioTracks);
 }
 
+interface AttachedStreamEntry {
+  source: MediaStreamAudioSourceNode;
+  tracks: MediaStreamTrack[];
+  onEnded: () => void;
+}
+
 export async function startAudioWorkletPipeline(
-  stream: MediaStream,
+  initialInput: MediaStream | NamedMediaStream[],
   workletUrl: string,
   callbacks: AudioWorkletPipelineCallbacks,
 ): Promise<AudioWorkletPipelineHandle> {
@@ -190,7 +213,6 @@ export async function startAudioWorkletPipeline(
     await context.resume();
   }
 
-  const source = context.createMediaStreamSource(stream);
   const workletNode = new AudioWorkletNode(context, "pcm-capture-processor", {
     numberOfInputs: 1,
     numberOfOutputs: 0,
@@ -213,28 +235,69 @@ export async function startAudioWorkletPipeline(
     }
   };
 
-  source.connect(workletNode);
+  const attachedStreams = new Map<string, AttachedStreamEntry>();
 
-  const audioTracks = stream.getAudioTracks();
-  const handleEnded = () => {
-    if (!stopped) {
-      callbacks.onTrackEnded();
+  const detachStream = (sourceId: string) => {
+    const existing = attachedStreams.get(sourceId);
+    if (!existing) return;
+    attachedStreams.delete(sourceId);
+    for (const track of existing.tracks) {
+      track.removeEventListener("ended", existing.onEnded);
+      track.stop();
     }
+    existing.source.disconnect();
   };
-  for (const track of audioTracks) {
-    track.addEventListener("ended", handleEnded, { once: true });
+
+  const attachStream = (sourceId: string, mediaStream: MediaStream) => {
+    if (stopped) {
+      for (const track of mediaStream.getTracks()) {
+        track.stop();
+      }
+      return;
+    }
+    if (attachedStreams.has(sourceId)) {
+      detachStream(sourceId);
+    }
+    const source = context.createMediaStreamSource(mediaStream);
+    source.connect(workletNode);
+    const tracks = mediaStream.getAudioTracks();
+    const onEnded = () => {
+      if (stopped || !attachedStreams.has(sourceId)) return;
+      detachStream(sourceId);
+      const remaining = attachedStreams.size;
+      callbacks.onSourceEnded?.(sourceId, remaining);
+      if (remaining === 0) {
+        callbacks.onTrackEnded();
+      }
+    };
+    for (const track of tracks) {
+      track.addEventListener("ended", onEnded, { once: true });
+    }
+    attachedStreams.set(sourceId, { source, tracks, onEnded });
+  };
+
+  const initialList: NamedMediaStream[] = Array.isArray(initialInput)
+    ? initialInput
+    : [{ id: "primary", stream: initialInput }];
+  for (const item of initialList) {
+    attachStream(item.id, item.stream);
   }
 
   return {
+    addStream: (sourceId, stream) => {
+      attachStream(sourceId, stream);
+    },
+    removeStream: (sourceId) => {
+      detachStream(sourceId);
+    },
+    getSourceIds: () => Array.from(attachedStreams.keys()),
     stop: async () => {
       if (stopped) return;
       stopped = true;
-      for (const track of audioTracks) {
-        track.removeEventListener("ended", handleEnded);
-        track.stop();
+      for (const sourceId of Array.from(attachedStreams.keys())) {
+        detachStream(sourceId);
       }
       workletNode.port.onmessage = null;
-      source.disconnect();
       workletNode.disconnect();
       await context.close().catch(() => undefined);
     },

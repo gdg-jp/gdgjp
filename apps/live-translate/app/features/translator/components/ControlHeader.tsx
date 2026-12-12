@@ -44,6 +44,8 @@ export interface ControlHeaderProps {
   inputLevel: number;
   vadEnabled?: boolean;
   vadSpeaking?: boolean;
+  activeSourceCount?: number;
+  pendingSplitTabTarget?: "toB" | null;
   bidirectional?: BidirectionalSettings;
   activeDirection?: ActiveTranslationDirection;
   isRoomSharing?: boolean;
@@ -58,6 +60,7 @@ export interface ControlHeaderProps {
   onResume?: () => void;
   onStop: () => void;
   onOpenSettings?: (tab?: SettingsSheetTab) => void;
+  onConnectPendingSplitTab?: () => void;
 }
 
 function getStatusBadgeProps(
@@ -102,6 +105,8 @@ export function ControlHeader({
   inputLevel,
   vadEnabled = true,
   vadSpeaking = false,
+  activeSourceCount = 0,
+  pendingSplitTabTarget = null,
   bidirectional,
   activeDirection = "both",
   isRoomSharing = false,
@@ -116,14 +121,21 @@ export function ControlHeader({
   onResume,
   onStop,
   onOpenSettings,
+  onConnectPendingSplitTab,
 }: ControlHeaderProps) {
   const statusBadge = getStatusBadgeProps(connectionStatus, statusDetail);
   const levelPercent = Math.round(Math.min(1, Math.max(0, inputLevel)) * 100);
   const selectableDevices = devices.filter((device) => device.deviceId.trim().length > 0);
-  const startDisabled =
-    !canOperate || contextOverLimit || (audioSource === "mic" ? !micSupported : !tabSupported);
-
   const isBidirectional = bidirectional?.mode === "bidirectional";
+  const isSplitBidirectional = isBidirectional && bidirectional?.inputRouting === "split";
+  const startDisabled =
+    !canOperate ||
+    contextOverLimit ||
+    (isSplitBidirectional
+      ? !micSupported && !tabSupported
+      : audioSource === "mic"
+        ? !micSupported
+        : !tabSupported);
   const langALabel = bidirectional ? getLanguageLabel(bidirectional.languageA) : "";
   const langBLabel = bidirectional ? getLanguageLabel(bidirectional.languageB) : "";
 
@@ -227,57 +239,97 @@ export function ControlHeader({
 
         <div className="lt-header-row">
           <Inline className="items-center">
-            <ToggleGroup
-              type="single"
-              className="lt-toggle-group"
-              aria-label="音声ソース選択"
-              value={audioSource}
-              onValueChange={(value) => {
-                if (value === "mic" || value === "tab") {
-                  onAudioSourceChange(value);
-                }
-              }}
-              disabled={hasActivePipeline}
-            >
-              <ToggleGroupItem value="mic" className="lt-touch-target gap-1.5 px-3">
-                <Icons name="Mic" size={16} aria-hidden="true" />
-                マイク
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="tab"
-                className="lt-touch-target gap-1.5 px-3"
-                disabled={!tabSupported || hasActivePipeline}
-              >
-                <Icons name="MonitorCheck" size={16} aria-hidden="true" />
-                他のタブの音声
-              </ToggleGroupItem>
-            </ToggleGroup>
-
-            {audioSource === "mic" && (
-              <div className="min-w-52 max-w-xs">
-                <Select
-                  value={selectedDeviceId}
-                  onValueChange={onSelectedDeviceChange}
-                  disabled={hasActivePipeline || selectableDevices.length === 0}
+            {isSplitBidirectional ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="md"
+                  className="lt-touch-target gap-1.5"
+                  disabled={!onOpenSettings}
+                  onClick={() => onOpenSettings?.("bidirectional")}
                 >
-                  <SelectTrigger aria-label="マイク入力デバイス">
-                    <SelectValue
-                      placeholder={
-                        selectableDevices.length === 0
-                          ? "既定のマイク（開始時に許可）"
-                          : "マイクを選択"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {selectableDevices.map((device) => (
-                      <SelectItem key={device.deviceId} value={device.deviceId}>
-                        {device.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                  <Icons name="Mic" size={16} aria-hidden="true" />
+                  方向別入力（{langALabel} / {langBLabel}）
+                </Button>
+                {pendingSplitTabTarget === "toB" && onConnectPendingSplitTab && (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="lt-touch-target gap-1.5"
+                    onClick={onConnectPendingSplitTab}
+                  >
+                    <Icons name="MonitorCheck" size={16} aria-hidden="true" />
+                    {langBLabel}用タブ音声を接続
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <ToggleGroup
+                  type="single"
+                  className="lt-toggle-group"
+                  aria-label="音声ソース選択"
+                  value={audioSource}
+                  onValueChange={(value) => {
+                    if (value === "mic" || value === "tab") {
+                      onAudioSourceChange(value);
+                    }
+                  }}
+                  disabled={hasActivePipeline}
+                >
+                  <ToggleGroupItem value="mic" className="lt-touch-target gap-1.5 px-3">
+                    <Icons name="Mic" size={16} aria-hidden="true" />
+                    マイク
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="tab"
+                    className="lt-touch-target gap-1.5 px-3"
+                    disabled={!tabSupported || hasActivePipeline}
+                  >
+                    <Icons name="MonitorCheck" size={16} aria-hidden="true" />
+                    他のタブの音声
+                  </ToggleGroupItem>
+                </ToggleGroup>
+
+                {audioSource === "mic" && (
+                  <div className="min-w-52 max-w-xs">
+                    <Select
+                      value={selectedDeviceId}
+                      onValueChange={onSelectedDeviceChange}
+                      disabled={hasActivePipeline || selectableDevices.length === 0}
+                    >
+                      <SelectTrigger aria-label="マイク入力デバイス">
+                        <SelectValue
+                          placeholder={
+                            selectableDevices.length === 0
+                              ? "既定のマイク（開始時に許可）"
+                              : "マイクを選択"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {selectableDevices.map((device) => (
+                          <SelectItem key={device.deviceId} value={device.deviceId}>
+                            {device.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {activeSourceCount >= 2 && onOpenSettings && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="lt-touch-target gap-1"
+                    onClick={() => onOpenSettings("vad")}
+                  >
+                    <Icons name="AudioLines" size={14} aria-hidden="true" />
+                    複数入力 ({activeSourceCount})
+                  </Button>
+                )}
+              </>
             )}
 
             {isBidirectional && bidirectional ? (

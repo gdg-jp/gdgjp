@@ -107,6 +107,8 @@ function Harness({
           inputLevel={session.inputLevel}
           vadEnabled={session.vadSettings.enabled}
           vadSpeaking={session.vadSpeaking}
+          activeSourceCount={session.activeSources.length}
+          pendingSplitTabTarget={session.pendingSplitTabTarget}
           bidirectional={session.bidirectional}
           activeDirection={session.activeDirection}
           isRoomSharing={session.roomShare.active}
@@ -125,6 +127,9 @@ function Harness({
           }}
           onStop={session.stopSession}
           onOpenSettings={handleOpenSettings}
+          onConnectPendingSplitTab={() => {
+            void session.addLiveTabSource("toB");
+          }}
         />
         <DisplayControlBar
           settings={session.displaySettings}
@@ -180,6 +185,19 @@ function Harness({
           hasActivePipeline={session.hasActivePipeline}
           audioSource={session.audioSource}
           micSupported={session.micSupported}
+          tabSupported={session.tabSupported}
+          devices={session.devices}
+          selectedDeviceId={session.selectedDeviceId}
+          additionalMicIds={session.additionalMicIds}
+          activeSources={session.activeSources}
+          onToggleAdditionalMic={session.toggleAdditionalMic}
+          onAddLiveMicSource={(deviceId, direction) => {
+            void session.addLiveMicSource(deviceId, direction);
+          }}
+          onAddLiveTabSource={(direction) => {
+            void session.addLiveTabSource(direction);
+          }}
+          onRemoveLiveSource={session.removeLiveSource}
           inputLevel={session.inputLevel}
           vadSettings={session.vadSettings}
           vadSpeaking={session.vadSpeaking}
@@ -642,6 +660,159 @@ describe("translator UI integration", () => {
     expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
     expect(primaryCalls).toHaveLength(2);
     expect(secondaryCalls).toHaveLength(2);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("mixes multiple microphones + live tab audio simultaneously and supports split bidirectional inputs", async () => {
+    const primaryClient: TranslationClient = {
+      start: vi.fn(async (options) => {
+        options.callbacks.onStatusChange("connected");
+      }),
+      sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
+      stop: vi.fn(),
+    };
+    const secondaryClient: TranslationClient = {
+      start: vi.fn(async (options) => {
+        options.callbacks.onStatusChange("connected");
+      }),
+      sendAudioChunk: vi.fn(),
+      sendAudioStreamEnd: vi.fn(),
+      stop: vi.fn(),
+    };
+
+    const makeAudioTrack = () => ({
+      kind: "audio",
+      stop: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const mediaDevices: MediaDevicesLike = {
+      enumerateDevices: vi.fn().mockResolvedValue([
+        { kind: "audioinput", deviceId: "mic-1", label: "Mic 1" },
+        { kind: "audioinput", deviceId: "mic-2", label: "Mic 2" },
+      ] as MediaDeviceInfo[]),
+      getUserMedia: vi.fn(async () => {
+        return new FakeMediaStream([makeAudioTrack()]) as unknown as MediaStream;
+      }),
+      getDisplayMedia: vi.fn(async () => {
+        return new FakeMediaStream([
+          {
+            kind: "video",
+            stop: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+          },
+          makeAudioTrack(),
+        ]) as unknown as MediaStream;
+      }),
+    };
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <Harness
+          mediaDevices={mediaDevices}
+          translationClient={primaryClient}
+          secondaryTranslationClient={secondaryClient}
+        />,
+      );
+    });
+
+    const settingsBtn = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "設定",
+    );
+    await act(async () => {
+      settingsBtn?.click();
+    });
+
+    const extraMicSwitch = document.body.querySelector(
+      'button[aria-label="追加マイク Mic 2 を同時に使用"]',
+    ) as HTMLButtonElement | null;
+    expect(extraMicSwitch).toBeTruthy();
+    await act(async () => {
+      extraMicSwitch?.click();
+    });
+
+    const closeBtn = Array.from(document.body.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "閉じる",
+    );
+    await act(async () => {
+      closeBtn?.click();
+    });
+
+    const startBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を開始"),
+    );
+    await act(async () => {
+      startBtn?.click();
+    });
+
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("複数入力 (2)");
+
+    await act(async () => {
+      settingsBtn?.click();
+    });
+    const addTabBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("他タブ音声を追加"),
+    );
+    await act(async () => {
+      addTabBtn?.click();
+    });
+
+    expect(mediaDevices.getDisplayMedia).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("稼働中: 3 件");
+
+    const stopBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を停止"),
+    );
+    await act(async () => {
+      stopBtn?.click();
+    });
+
+    const modeTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find((tab) =>
+      tab.textContent?.includes("双方向・画面"),
+    ) as HTMLElement | undefined;
+    await act(async () => {
+      modeTab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      modeTab?.click();
+    });
+
+    const bidirRadio = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("双方向（Q&A）"),
+    );
+    await act(async () => {
+      bidirRadio?.click();
+    });
+
+    const splitRadio = Array.from(document.body.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("方向別に入力を分ける"),
+    );
+    await act(async () => {
+      splitRadio?.click();
+    });
+
+    const closeBtn2 = Array.from(document.body.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "閉じる",
+    );
+    await act(async () => {
+      closeBtn2?.click();
+    });
+
+    const startSplitBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("翻訳を開始"),
+    );
+    await act(async () => {
+      startSplitBtn?.click();
+    });
+
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledTimes(4);
+    expect(primaryClient.start).toHaveBeenCalledTimes(2);
+    expect(secondaryClient.start).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       root.unmount();

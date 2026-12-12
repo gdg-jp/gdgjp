@@ -42,11 +42,21 @@ export interface VadSettings {
   autoPauseMinutes: number;
 }
 
+export type BidirectionalInputRouting = "shared" | "split";
+
+export interface DirectionAudioSourceConfig {
+  source: AudioSourceType;
+  deviceId: string;
+}
+
 export interface BidirectionalSettings {
   mode: TranslationMode;
   languageA: string;
   languageB: string;
   autoPauseOppositeDirection: boolean;
+  inputRouting?: BidirectionalInputRouting;
+  inputToA?: DirectionAudioSourceConfig;
+  inputToB?: DirectionAudioSourceConfig;
 }
 
 export interface AudienceDisplaySettings {
@@ -94,6 +104,9 @@ export const DEFAULT_BIDIRECTIONAL_SETTINGS: BidirectionalSettings = {
   languageA: "ja",
   languageB: "en",
   autoPauseOppositeDirection: true,
+  inputRouting: "shared",
+  inputToA: { source: "mic", deviceId: "" },
+  inputToB: { source: "mic", deviceId: "" },
 };
 
 export const DEFAULT_AUDIENCE_DISPLAY_SETTINGS: AudienceDisplaySettings = {

@@ -120,6 +120,24 @@ export class DualDirectionTranslationManager {
     this.clientToB.sendAudioStreamEnd?.();
   }
 
+  sendAudioChunkTo(direction: "toA" | "toB", base64Pcm: string): void {
+    if (this.stopped) return;
+    if (direction === "toA") {
+      this.clientToA.sendAudioChunk(base64Pcm);
+    } else {
+      this.clientToB.sendAudioChunk(base64Pcm);
+    }
+  }
+
+  sendAudioStreamEndTo(direction: "toA" | "toB"): void {
+    if (this.stopped) return;
+    if (direction === "toA") {
+      this.clientToA.sendAudioStreamEnd?.();
+    } else {
+      this.clientToB.sendAudioStreamEnd?.();
+    }
+  }
+
   onSilence(recentPreRollChunks?: string[]): void {
     if (this.stopped) return;
     this.unlockOppositeDirection(recentPreRollChunks);

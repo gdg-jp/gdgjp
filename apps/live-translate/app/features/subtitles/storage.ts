@@ -4,12 +4,14 @@ import {
 } from "~/features/translation/languages";
 import {
   type AudienceDisplaySettings,
+  type BidirectionalInputRouting,
   type BidirectionalSettings,
   type ContextPreset,
   DEFAULT_AUDIENCE_DISPLAY_SETTINGS,
   DEFAULT_BIDIRECTIONAL_SETTINGS,
   DEFAULT_DISPLAY_SETTINGS,
   DEFAULT_VAD_SETTINGS,
+  type DirectionAudioSourceConfig,
   type DisplayFilterMode,
   type DisplaySettings,
   EMPTY_CONTEXT_PRESET,
@@ -278,6 +280,19 @@ export function saveVadSettings(
   }
 }
 
+function normalizeDirectionAudioConfig(
+  raw: Partial<DirectionAudioSourceConfig> | undefined,
+): DirectionAudioSourceConfig {
+  return {
+    source: raw?.source === "tab" ? "tab" : "mic",
+    deviceId: typeof raw?.deviceId === "string" ? raw.deviceId : "",
+  };
+}
+
+function normalizeInputRouting(raw: unknown): BidirectionalInputRouting {
+  return raw === "split" ? "split" : "shared";
+}
+
 function parseBidirectionalSettingsRaw(raw: string | null): BidirectionalSettings {
   if (!raw) return DEFAULT_BIDIRECTIONAL_SETTINGS;
   try {
@@ -300,6 +315,9 @@ function parseBidirectionalSettingsRaw(raw: string | null): BidirectionalSetting
         typeof parsed.autoPauseOppositeDirection === "boolean"
           ? parsed.autoPauseOppositeDirection
           : DEFAULT_BIDIRECTIONAL_SETTINGS.autoPauseOppositeDirection,
+      inputRouting: normalizeInputRouting(parsed.inputRouting),
+      inputToA: normalizeDirectionAudioConfig(parsed.inputToA),
+      inputToB: normalizeDirectionAudioConfig(parsed.inputToB),
     };
   } catch {
     return DEFAULT_BIDIRECTIONAL_SETTINGS;
@@ -353,6 +371,9 @@ export function saveBidirectionalSettings(
     languageA,
     languageB,
     autoPauseOppositeDirection: Boolean(settings.autoPauseOppositeDirection),
+    inputRouting: normalizeInputRouting(settings.inputRouting),
+    inputToA: normalizeDirectionAudioConfig(settings.inputToA),
+    inputToB: normalizeDirectionAudioConfig(settings.inputToB),
   };
   const serialized = JSON.stringify(normalized);
   if (!storage) {

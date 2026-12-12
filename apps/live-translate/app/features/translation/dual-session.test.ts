@@ -176,4 +176,36 @@ describe("DualDirectionTranslationManager", () => {
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onStatusChange).toHaveBeenLastCalledWith("error", "network failure");
   });
+
+  it("isolates split audio streams via sendAudioChunkTo and sendAudioStreamEndTo", async () => {
+    const clientToA = createFakeClient();
+    const clientToB = createFakeClient();
+    const manager = new DualDirectionTranslationManager(clientToA, clientToB);
+
+    await manager.start({
+      languageA: "ja",
+      languageB: "en",
+      autoPauseOppositeDirection: false,
+      callbacks: {
+        onStatusChange: vi.fn(),
+        onTranscription: vi.fn(),
+        onActiveDirectionChange: vi.fn(),
+        onError: vi.fn(),
+      },
+    });
+
+    manager.sendAudioChunkTo("toA", "pcm-a");
+    expect(clientToA.sendAudioChunk).toHaveBeenCalledWith("pcm-a");
+    expect(clientToB.sendAudioChunk).not.toHaveBeenCalled();
+
+    manager.sendAudioChunkTo("toB", "pcm-b");
+    expect(clientToB.sendAudioChunk).toHaveBeenCalledWith("pcm-b");
+
+    manager.sendAudioStreamEndTo("toA");
+    expect(clientToA.sendAudioStreamEnd).toHaveBeenCalledTimes(1);
+    expect(clientToB.sendAudioStreamEnd).not.toHaveBeenCalled();
+
+    manager.sendAudioStreamEndTo("toB");
+    expect(clientToB.sendAudioStreamEnd).toHaveBeenCalledTimes(1);
+  });
 });

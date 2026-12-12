@@ -35,6 +35,26 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
       disconnect() {}
     }
 
+    interface MockTrack {
+      kind: "audio" | "video";
+      stop: () => void;
+      addEventListener: () => void;
+      removeEventListener: () => void;
+    }
+
+    class MockMediaStream {
+      constructor(private readonly tracks: MockTrack[] = []) {}
+      getTracks() {
+        return this.tracks;
+      }
+      getVideoTracks() {
+        return this.tracks.filter((track) => track.kind === "video");
+      }
+      getAudioTracks() {
+        return this.tracks.filter((track) => track.kind === "audio");
+      }
+    }
+
     Object.defineProperty(window, "AudioContext", {
       configurable: true,
       writable: true,
@@ -45,8 +65,13 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
       writable: true,
       value: MockAudioWorkletNode,
     });
+    Object.defineProperty(window, "MediaStream", {
+      configurable: true,
+      writable: true,
+      value: MockMediaStream,
+    });
 
-    const createTrack = (kind: "audio" | "video") => ({
+    const createTrack = (kind: "audio" | "video"): MockTrack => ({
       kind,
       stop() {
         if (kind === "video") {
@@ -74,17 +99,13 @@ async function installMediaMocks(page: Page, options: MockSetupOptions = {}) {
           err.name = "NotAllowedError";
           throw err;
         }
-        return new MediaStream();
+        return new MockMediaStream([createTrack("audio")]);
       },
       async getDisplayMedia() {
         const videoTrack = createTrack("video");
         const tracks =
           state.tabMode === "with-audio" ? [videoTrack, createTrack("audio")] : [videoTrack];
-        return {
-          getTracks: () => tracks,
-          getVideoTracks: () => tracks.filter((t) => t.kind === "video"),
-          getAudioTracks: () => tracks.filter((t) => t.kind === "audio"),
-        };
+        return new MockMediaStream(tracks);
       },
       addEventListener() {},
       removeEventListener() {},
@@ -724,4 +745,84 @@ test("renders public /watch/:roomId remote viewer via WebSocket and meets WCAG 2
 
   const axeResults = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(axeResults.violations).toEqual([]);
+});
+
+test("mixes multiple mics + tab audio live and supports split per-direction inputs in bidirectional Q&A mode", async ({
+  page,
+}) => {
+  await installMediaMocks(page, { micMode: "success", tabMode: "with-audio" });
+
+  let tokenCount = 0;
+  await page.route("**/api/auth/ephemeral-token", async (route) => {
+    tokenCount += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        token: `auth_tokens/e2e-multi-${tokenCount}`,
+        model: "gemini-4-live-translate",
+        expireTime: new Date(Date.now() + 600_000).toISOString(),
+        newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+  });
+
+  await page.routeWebSocket(/generativelanguage\.googleapis\.com/, (ws) => {
+    ws.onMessage((raw) => {
+      const parsed = JSON.parse(String(raw)) as { setup?: unknown };
+      if (parsed.setup) {
+        ws.send(JSON.stringify({ setupComplete: {} }));
+      }
+    });
+  });
+
+  await signInAsOrganizer(page);
+
+  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await page.getByRole("switch", { name: "追加マイク USB Conference Mic を同時に使用" }).click();
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "複数入力 (2)" })).toBeVisible();
+
+  await page.getByRole("button", { name: "複数入力 (2)" }).click();
+  await page.getByRole("button", { name: "他タブ音声を追加" }).click();
+  await expect(page.getByText("稼働中: 3 件")).toBeVisible();
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(page.getByRole("button", { name: "複数入力 (3)" })).toBeVisible();
+
+  const videoStopsAfterTabAdd = await page.evaluate(
+    () =>
+      (window as unknown as { __ltMock: { stoppedVideoTracks: number } }).__ltMock
+        .stoppedVideoTracks,
+  );
+  expect(videoStopsAfterTabAdd).toBe(1);
+
+  await page.getByRole("button", { name: "翻訳を停止" }).click();
+
+  await page.getByRole("button", { name: "翻訳・省コスト・表示設定を開く" }).click();
+  await page.getByRole("tab", { name: "双方向・画面" }).click();
+  await page.getByRole("radio", { name: "双方向（Q&A）" }).click();
+  await page.getByRole("radio", { name: "方向別に入力を分ける" }).click();
+
+  const splitAxe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .exclude(".gdg-button-primary")
+    .exclude(".gdg-button-secondary")
+    .analyze();
+  expect(splitAxe.violations).toEqual([]);
+
+  await page.getByRole("button", { name: "閉じる" }).last().click();
+  await expect(page.getByRole("button", { name: /方向別入力/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "翻訳を開始" }).click();
+  await expect(page.getByText("翻訳中", { exact: true })).toBeVisible();
+
+  const micCalls = await page.evaluate(
+    () =>
+      (window as unknown as { __ltMock: { getUserMediaCalls: unknown[] } }).__ltMock
+        .getUserMediaCalls,
+  );
+  expect(micCalls).toHaveLength(4);
 });

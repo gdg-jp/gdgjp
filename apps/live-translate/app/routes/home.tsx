@@ -72,6 +72,8 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         inputLevel={session.inputLevel}
         vadEnabled={session.vadSettings.enabled}
         vadSpeaking={session.vadSpeaking}
+        activeSourceCount={session.activeSources.length}
+        pendingSplitTabTarget={session.pendingSplitTabTarget}
         bidirectional={session.bidirectional}
         activeDirection={session.activeDirection}
         isRoomSharing={session.roomShare.active}
@@ -90,6 +92,9 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         }}
         onStop={session.stopSession}
         onOpenSettings={handleOpenSettings}
+        onConnectPendingSplitTab={() => {
+          void session.addLiveTabSource("toB");
+        }}
       />
 
       <DisplayControlBar
@@ -151,6 +156,19 @@ export default function HomePage({ loaderData }: Route.ComponentProps) {
         hasActivePipeline={session.hasActivePipeline}
         audioSource={session.audioSource}
         micSupported={session.micSupported}
+        tabSupported={session.tabSupported}
+        devices={session.devices}
+        selectedDeviceId={session.selectedDeviceId}
+        additionalMicIds={session.additionalMicIds}
+        activeSources={session.activeSources}
+        onToggleAdditionalMic={session.toggleAdditionalMic}
+        onAddLiveMicSource={(deviceId, direction) => {
+          void session.addLiveMicSource(deviceId, direction);
+        }}
+        onAddLiveTabSource={(direction) => {
+          void session.addLiveTabSource(direction);
+        }}
+        onRemoveLiveSource={session.removeLiveSource}
         inputLevel={session.inputLevel}
         vadSettings={session.vadSettings}
         vadSpeaking={session.vadSpeaking}

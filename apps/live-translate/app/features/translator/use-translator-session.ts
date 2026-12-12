@@ -1,10 +1,12 @@
 import { useHydrated, useLatest, useMountEffect, useValueChange } from "@gdgjp/gdg-lib/react";
 import { useCallback, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import {
+  type ActiveAudioSource,
   AudioCaptureError,
   type AudioInputDeviceOption,
   type AudioWorkletPipelineHandle,
   type MediaDevicesLike,
+  type NamedMediaStream,
   captureMicrophone,
   captureTabAudio,
   isMicrophoneCaptureSupported,
@@ -144,6 +146,9 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const [audioSource, setAudioSource] = useState<AudioSourceType>("mic");
   const [devices, setDevices] = useState<AudioInputDeviceOption[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
+  const [additionalMicIds, setAdditionalMicIds] = useState<string[]>([]);
+  const [activeSources, setActiveSources] = useState<ActiveAudioSource[]>([]);
+  const [pendingSplitTabTarget, setPendingSplitTabTarget] = useState<"toB" | null>(null);
   const [echoTargetLanguage, setEchoTargetLanguage] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("idle");
   const [statusDetail, setStatusDetail] = useState<string | undefined>(undefined);
@@ -176,12 +181,15 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     [options.subtitleTransport],
   );
   const vadGate = useMemo(() => new VadGate(getVadSettingsSnapshot()), []);
+  const secondaryVadGate = useMemo(() => new VadGate(getVadSettingsSnapshot()), []);
 
   useValueChange(vadSettings, () => {
     vadGate.updateSettings(vadSettings);
+    secondaryVadGate.updateSettings(vadSettings);
   });
 
   const pipelineRef = useRef<AudioWorkletPipelineHandle | null>(null);
+  const secondaryPipelineRef = useRef<AudioWorkletPipelineHandle | null>(null);
   const monitorPipelineRef = useRef<AudioWorkletPipelineHandle | null>(null);
   const roomPublisherRef = useRef<WebSocketRoomPublisher | null>(null);
   const activeRoomIdRef = useRef<string | null>(null);
@@ -189,7 +197,16 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
   const manualPausedRef = useRef(false);
   const autoPausedRef = useRef(false);
   const resumingFromAutoPauseRef = useRef(false);
+  const sourceSeqRef = useRef(0);
+  const levelARef = useRef(0);
+  const levelBRef = useRef(0);
 
+  const devicesRef = useRef<AudioInputDeviceOption[]>(devices);
+  devicesRef.current = devices;
+  const activeSourcesRef = useRef<ActiveAudioSource[]>(activeSources);
+  activeSourcesRef.current = activeSources;
+  const additionalMicIdsRef = useRef<string[]>(additionalMicIds);
+  additionalMicIdsRef.current = additionalMicIds;
   const selectedDeviceIdRef = useRef<string>(selectedDeviceId);
   selectedDeviceIdRef.current = selectedDeviceId;
   const targetLanguageRef = useRef<string>(targetLanguageCode);
@@ -251,25 +268,47 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     }
   }, []);
 
+  const nextSourceId = useCallback((prefix: string) => {
+    sourceSeqRef.current += 1;
+    return `${prefix}-${sourceSeqRef.current}`;
+  }, []);
+
+  const resolveDeviceLabel = useCallback((deviceId: string | undefined) => {
+    if (!deviceId) return "既定のマイク";
+    return devicesRef.current.find((item) => item.deviceId === deviceId)?.label ?? "マイク";
+  }, []);
+
+  const stopAllPipelines = useCallback(async () => {
+    const primary = pipelineRef.current;
+    const secondary = secondaryPipelineRef.current;
+    pipelineRef.current = null;
+    secondaryPipelineRef.current = null;
+    setActiveSources([]);
+    setPendingSplitTabTarget(null);
+    levelARef.current = 0;
+    levelBRef.current = 0;
+    await Promise.all([
+      primary ? primary.stop() : Promise.resolve(),
+      secondary ? secondary.stop() : Promise.resolve(),
+    ]);
+  }, []);
+
   const stopClientsOnly = useCallback(() => {
     dualManager.stop();
     primaryClient.stop();
     secondaryClient.stop();
     vadGate.reset();
+    secondaryVadGate.reset();
     setVadSpeaking(false);
     setActiveDirection("both");
-  }, [dualManager, primaryClient, secondaryClient, vadGate]);
+  }, [dualManager, primaryClient, secondaryClient, secondaryVadGate, vadGate]);
 
   const stopSessionInternal = useCallback(
     async (nextNotice?: SessionNotice | null) => {
       manualPausedRef.current = false;
       autoPausedRef.current = false;
       resumingFromAutoPauseRef.current = false;
-      const pipeline = pipelineRef.current;
-      pipelineRef.current = null;
-      if (pipeline) {
-        await pipeline.stop();
-      }
+      await stopAllPipelines();
       stopClientsOnly();
       dispatchSubtitles({ type: "finalize-active" });
       setInputLevel(0);
@@ -280,7 +319,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         setNotice(nextNotice);
       }
     },
-    [stopClientsOnly],
+    [stopAllPipelines, stopClientsOnly],
   );
 
   const stopRoomShare = useCallback(async () => {
@@ -310,19 +349,43 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         }
         return list[0]?.deviceId ?? "";
       });
+      setAdditionalMicIds((current) =>
+        current.filter((id) => list.some((device) => device.deviceId === id)),
+      );
 
-      if (
-        pipelineRef.current &&
-        activeSourceRef.current === "mic" &&
-        selectedDeviceIdRef.current &&
-        !list.some((device) => device.deviceId === selectedDeviceIdRef.current)
-      ) {
-        void stopSessionInternal({
-          tone: "warning",
-          title: "選択中のマイクが切断されました",
-          description: "マイクの接続を確認し、デバイスを再選択してから再開してください。",
-          canRetry: true,
-        });
+      const disconnectedMics = activeSourcesRef.current.filter(
+        (src) =>
+          src.kind === "mic" &&
+          src.deviceId &&
+          !list.some((device) => device.deviceId === src.deviceId),
+      );
+      if (disconnectedMics.length > 0 && (pipelineRef.current || secondaryPipelineRef.current)) {
+        for (const disconnected of disconnectedMics) {
+          if (disconnected.direction === "toB") {
+            secondaryPipelineRef.current?.removeStream(disconnected.id);
+          } else {
+            pipelineRef.current?.removeStream(disconnected.id);
+          }
+        }
+        const remainingSources = activeSourcesRef.current.filter(
+          (src) => !disconnectedMics.some((gone) => gone.id === src.id),
+        );
+        setActiveSources(remainingSources);
+        if (remainingSources.length === 0) {
+          void stopSessionInternal({
+            tone: "warning",
+            title: "選択中のマイクが切断されました",
+            description: "マイクの接続を確認し、デバイスを再選択してから再開してください。",
+            canRetry: true,
+          });
+        } else {
+          setNotice({
+            tone: "warning",
+            title: "一部のマイクが切断されました",
+            description: `残り ${remainingSources.length} 件の音声入力で翻訳を継続しています。`,
+            canRetry: false,
+          });
+        }
       }
     } catch {}
   }, [resolveMediaDevices, stopSessionInternal]);
@@ -417,12 +480,9 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         });
       },
       onError: (message: string) => {
-        const activePipeline = pipelineRef.current;
-        pipelineRef.current = null;
-        if (activePipeline) {
-          void activePipeline.stop();
-        }
+        void stopAllPipelines();
         vadGate.reset();
+        secondaryVadGate.reset();
         setVadSpeaking(false);
         setInputLevel(0);
         setAppliedContextSnapshot("");
@@ -434,7 +494,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         });
       },
     }),
-    [vadGate],
+    [secondaryVadGate, stopAllPipelines, vadGate],
   );
 
   const buildDualCallbacks = useCallback(
@@ -456,12 +516,9 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         setActiveDirection(direction);
       },
       onError: (message: string) => {
-        const activePipeline = pipelineRef.current;
-        pipelineRef.current = null;
-        if (activePipeline) {
-          void activePipeline.stop();
-        }
+        void stopAllPipelines();
         vadGate.reset();
+        secondaryVadGate.reset();
         setVadSpeaking(false);
         setInputLevel(0);
         setAppliedContextSnapshot("");
@@ -473,7 +530,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         });
       },
     }),
-    [vadGate],
+    [secondaryVadGate, stopAllPipelines, vadGate],
   );
 
   const startActiveTranslationClients = useCallback(async () => {
@@ -485,10 +542,13 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
         : undefined;
 
     if (bidirectionalRef.current.mode === "bidirectional") {
+      const isSplit = bidirectionalRef.current.inputRouting === "split";
       await dualManager.start({
         languageA: bidirectionalRef.current.languageA,
         languageB: bidirectionalRef.current.languageB,
-        autoPauseOppositeDirection: bidirectionalRef.current.autoPauseOppositeDirection,
+        autoPauseOppositeDirection: isSplit
+          ? false
+          : bidirectionalRef.current.autoPauseOppositeDirection,
         systemInstruction: systemInstruction || undefined,
         customVocabulary,
         callbacks: buildDualCallbacks(),
@@ -553,7 +613,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       });
       return;
     }
-    if (!pipelineRef.current) {
+    if (!pipelineRef.current && !secondaryPipelineRef.current) {
       await startSessionRef.current();
       return;
     }
@@ -561,6 +621,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     autoPausedRef.current = false;
     resumingFromAutoPauseRef.current = false;
     vadGate.reset();
+    secondaryVadGate.reset();
     setNotice(null);
     setConnectionStatus("connecting");
     setStatusDetail(undefined);
@@ -569,6 +630,7 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     contextValidation.isOverLimit,
     contextValidation.maxChars,
     options.canOperate,
+    secondaryVadGate,
     startActiveTranslationClients,
     vadGate,
   ]);
@@ -614,6 +676,114 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     }
   }, [options.workletUrl, refreshDevices, resolveMediaDevices, selectedDeviceId, stopLevelMonitor]);
 
+  const buildPipelineCallbacks = useCallback(
+    (direction: "shared" | "toA" | "toB") => ({
+      onPcmChunk: (base64Pcm: string, rmsLevel?: number) => {
+        const currentVad = vadSettingsRef.current;
+        const effectiveRms = typeof rmsLevel === "number" ? rmsLevel : currentVad.threshold;
+
+        if (connectionStatusRef.current === "paused") {
+          if (
+            autoPausedRef.current &&
+            !manualPausedRef.current &&
+            !resumingFromAutoPauseRef.current &&
+            effectiveRms >= currentVad.threshold
+          ) {
+            resumingFromAutoPauseRef.current = true;
+            void resumeSessionRef.current();
+          }
+          return;
+        }
+
+        if (
+          connectionStatusRef.current !== "connected" &&
+          connectionStatusRef.current !== "connecting"
+        ) {
+          return;
+        }
+
+        const gate = direction === "toB" ? secondaryVadGate : vadGate;
+        const result = gate.processChunk(base64Pcm, effectiveRms);
+        setVadSpeaking(result.isSpeaking);
+
+        const isDual = bidirectionalRef.current.mode === "bidirectional";
+        for (const chunk of result.chunksToSend) {
+          if (direction === "toA") {
+            dualManager.sendAudioChunkTo("toA", chunk);
+          } else if (direction === "toB") {
+            dualManager.sendAudioChunkTo("toB", chunk);
+          } else if (isDual) {
+            dualManager.sendAudioChunk(chunk);
+          } else {
+            primaryClient.sendAudioChunk(chunk);
+          }
+        }
+
+        if (result.sendAudioStreamEnd) {
+          if (direction === "toA") {
+            dualManager.sendAudioStreamEndTo("toA");
+          } else if (direction === "toB") {
+            dualManager.sendAudioStreamEndTo("toB");
+          } else if (isDual) {
+            dualManager.sendAudioStreamEnd();
+            dualManager.onSilence(gate.getRecentChunks());
+          } else {
+            primaryClient.sendAudioStreamEnd?.();
+          }
+        }
+
+        if (result.shouldAutoPause) {
+          pauseSessionInternal(true);
+        }
+      },
+      onLevel: (level: number) => {
+        if (direction === "toB") {
+          levelBRef.current = level;
+        } else {
+          levelARef.current = level;
+        }
+        setInputLevel(Math.max(levelARef.current, levelBRef.current));
+      },
+      onSourceEnded: (sourceId: string) => {
+        const remainingList = activeSourcesRef.current.filter((item) => item.id !== sourceId);
+        setActiveSources(remainingList);
+        if (remainingList.length > 0) {
+          setNotice({
+            tone: "warning",
+            title: "一部の音声入力が停止されました",
+            description: `残り ${remainingList.length} 件の音声入力で翻訳を継続しています。`,
+            canRetry: false,
+          });
+        }
+      },
+      onTrackEnded: () => {
+        const totalRemaining =
+          (pipelineRef.current?.getSourceIds().length ?? 0) +
+          (secondaryPipelineRef.current?.getSourceIds().length ?? 0);
+        if (totalRemaining > 0) {
+          return;
+        }
+        const isMic = activeSourceRef.current === "mic";
+        void stopSessionInternal({
+          tone: "warning",
+          title: isMic ? "選択中のマイクが切断されました" : "音声共有がすべて停止されました",
+          description: isMic
+            ? "マイクの再接続またはデバイス再選択を行ってください。"
+            : "すべての音声入力が停止されたため、翻訳セッションを終了しました。",
+          canRetry: true,
+        });
+      },
+    }),
+    [
+      dualManager,
+      pauseSessionInternal,
+      primaryClient,
+      secondaryVadGate,
+      stopSessionInternal,
+      vadGate,
+    ],
+  );
+
   const startSession = useCallback(async () => {
     if (!options.canOperate) {
       setNotice({
@@ -638,15 +808,166 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     await stopLevelMonitor();
     await stopSessionInternal(null);
     setNotice(null);
-    activeSourceRef.current = audioSource;
 
     const mediaDevices = resolveMediaDevices();
-    let stream: MediaStream;
+    const workletUrl = options.workletUrl ?? "/audio-processor.worklet.js";
+    const isSplitBidirectional =
+      bidirectionalRef.current.mode === "bidirectional" &&
+      bidirectionalRef.current.inputRouting === "split";
+
+    if (isSplitBidirectional) {
+      const cfgA = bidirectionalRef.current.inputToA ?? { source: "mic", deviceId: "" };
+      const cfgB = bidirectionalRef.current.inputToB ?? { source: "mic", deviceId: "" };
+      const bothTabs = cfgA.source === "tab" && cfgB.source === "tab";
+      activeSourceRef.current = cfgA.source;
+
+      let streamA: MediaStream | null = null;
+      let streamB: MediaStream | null = null;
+      let idA = "";
+      let idB = "";
+      let labelA = "";
+      let labelB = "";
+      let devIdA: string | undefined;
+      let devIdB: string | undefined;
+
+      try {
+        if (bothTabs) {
+          streamA = await captureTabAudio(mediaDevices);
+          idA = nextSourceId("tab");
+          labelA = "タブ音声 (方向A)";
+        } else if (cfgA.source === "tab") {
+          streamA = await captureTabAudio(mediaDevices);
+          idA = nextSourceId("tab");
+          labelA = "タブ音声";
+          devIdB = cfgB.deviceId || devicesRef.current[0]?.deviceId || undefined;
+          streamB = await captureMicrophone(devIdB, mediaDevices);
+          idB = nextSourceId("mic");
+          labelB = resolveDeviceLabel(devIdB);
+        } else if (cfgB.source === "tab") {
+          streamB = await captureTabAudio(mediaDevices);
+          idB = nextSourceId("tab");
+          labelB = "タブ音声";
+          devIdA = cfgA.deviceId || devicesRef.current[0]?.deviceId || undefined;
+          streamA = await captureMicrophone(devIdA, mediaDevices);
+          idA = nextSourceId("mic");
+          labelA = resolveDeviceLabel(devIdA);
+        } else {
+          devIdA =
+            cfgA.deviceId || selectedDeviceId || devicesRef.current[0]?.deviceId || undefined;
+          devIdB =
+            cfgB.deviceId ||
+            devicesRef.current.find((item) => item.deviceId !== devIdA)?.deviceId ||
+            devicesRef.current[0]?.deviceId ||
+            undefined;
+          streamA = await captureMicrophone(devIdA, mediaDevices);
+          idA = nextSourceId("mic");
+          labelA = resolveDeviceLabel(devIdA);
+          streamB = await captureMicrophone(devIdB, mediaDevices);
+          idB = nextSourceId("mic");
+          labelB = resolveDeviceLabel(devIdB);
+        }
+        void refreshDevices();
+      } catch (error) {
+        for (const track of [...(streamA?.getTracks() ?? []), ...(streamB?.getTracks() ?? [])]) {
+          track.stop();
+        }
+        const description =
+          error instanceof AudioCaptureError ? error.message : "音声入力の開始に失敗しました。";
+        setConnectionStatus("idle");
+        setNotice({
+          tone: "danger",
+          title:
+            cfgA.source === "tab" || cfgB.source === "tab"
+              ? "音声入力を取得できません"
+              : "マイク音声を取得できません",
+          description,
+          canRetry: true,
+        });
+        return;
+      }
+
+      const activeList: ActiveAudioSource[] = [];
+      try {
+        if (streamA) {
+          pipelineRef.current = await startAudioWorkletPipeline(
+            [{ id: idA, stream: streamA }],
+            workletUrl,
+            buildPipelineCallbacks("toA"),
+          );
+          activeList.push({
+            id: idA,
+            kind: cfgA.source,
+            label: labelA,
+            ...(devIdA ? { deviceId: devIdA } : {}),
+            direction: "toA",
+          });
+        }
+        if (streamB) {
+          secondaryPipelineRef.current = await startAudioWorkletPipeline(
+            [{ id: idB, stream: streamB }],
+            workletUrl,
+            buildPipelineCallbacks("toB"),
+          );
+          activeList.push({
+            id: idB,
+            kind: cfgB.source,
+            label: labelB,
+            ...(devIdB ? { deviceId: devIdB } : {}),
+            direction: "toB",
+          });
+        }
+        setActiveSources(activeList);
+        if (bothTabs) {
+          setPendingSplitTabTarget("toB");
+          setNotice({
+            tone: "info",
+            title: "1つ目のタブ音声を接続しました",
+            description:
+              "ブラウザ仕様により、2つ目のタブ選択は上部の接続ボタンを押して許可してください。",
+            canRetry: false,
+          });
+        }
+      } catch (error) {
+        for (const track of [...(streamA?.getTracks() ?? []), ...(streamB?.getTracks() ?? [])]) {
+          track.stop();
+        }
+        await stopAllPipelines();
+        const description =
+          error instanceof AudioCaptureError
+            ? error.message
+            : "音声処理パイプラインを初期化できませんでした。";
+        setConnectionStatus("error");
+        setNotice({
+          tone: "danger",
+          title: "音声処理の初期化に失敗しました",
+          description,
+          canRetry: true,
+        });
+        return;
+      }
+
+      await startActiveTranslationClients();
+      return;
+    }
+
+    activeSourceRef.current = audioSource;
+    const namedStreams: NamedMediaStream[] = [];
+    const activeList: ActiveAudioSource[] = [];
+
     try {
-      stream =
+      const primaryStream =
         audioSource === "mic"
           ? await captureMicrophone(selectedDeviceId || undefined, mediaDevices)
           : await captureTabAudio(mediaDevices);
+      const primaryId = nextSourceId(audioSource);
+      namedStreams.push({ id: primaryId, stream: primaryStream });
+      activeList.push({
+        id: primaryId,
+        kind: audioSource,
+        label: audioSource === "mic" ? resolveDeviceLabel(selectedDeviceId) : "タブ音声 1",
+        ...(audioSource === "mic" && selectedDeviceId ? { deviceId: selectedDeviceId } : {}),
+        direction: "shared",
+      });
       void refreshDevices();
     } catch (error) {
       const description =
@@ -661,81 +982,49 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
       return;
     }
 
-    try {
-      const pipeline = await startAudioWorkletPipeline(
-        stream,
-        options.workletUrl ?? "/audio-processor.worklet.js",
-        {
-          onPcmChunk: (base64Pcm, rmsLevel) => {
-            const currentVad = vadSettingsRef.current;
-            const effectiveRms = typeof rmsLevel === "number" ? rmsLevel : currentVad.threshold;
-
-            if (connectionStatusRef.current === "paused") {
-              if (
-                autoPausedRef.current &&
-                !manualPausedRef.current &&
-                !resumingFromAutoPauseRef.current &&
-                effectiveRms >= currentVad.threshold
-              ) {
-                resumingFromAutoPauseRef.current = true;
-                void resumeSessionRef.current();
-              }
-              return;
-            }
-
-            if (
-              connectionStatusRef.current !== "connected" &&
-              connectionStatusRef.current !== "connecting"
-            ) {
-              return;
-            }
-
-            const result = vadGate.processChunk(base64Pcm, effectiveRms);
-            setVadSpeaking(result.isSpeaking);
-
-            const isDual = bidirectionalRef.current.mode === "bidirectional";
-            for (const chunk of result.chunksToSend) {
-              if (isDual) {
-                dualManager.sendAudioChunk(chunk);
-              } else {
-                primaryClient.sendAudioChunk(chunk);
-              }
-            }
-
-            if (result.sendAudioStreamEnd) {
-              if (isDual) {
-                dualManager.sendAudioStreamEnd();
-                dualManager.onSilence(vadGate.getRecentChunks());
-              } else {
-                primaryClient.sendAudioStreamEnd?.();
-              }
-            }
-
-            if (result.shouldAutoPause) {
-              pauseSessionInternal(true);
-            }
-          },
-          onLevel: (level) => {
-            setInputLevel(level);
-          },
-          onTrackEnded: () => {
-            const isMic = activeSourceRef.current === "mic";
-            void stopSessionInternal({
-              tone: "warning",
-              title: isMic ? "選択中のマイクが切断されました" : "他タブ音声の共有が停止されました",
-              description: isMic
-                ? "マイクの再接続またはデバイス再選択を行ってください。"
-                : "ブラウザUIからタブ共有が停止されたため、翻訳セッションを終了しました。",
-              canRetry: true,
-            });
-          },
-        },
-      );
-      pipelineRef.current = pipeline;
-    } catch (error) {
-      for (const track of stream.getTracks()) {
-        track.stop();
+    const extraMics = additionalMicIdsRef.current.filter(
+      (id) => !(audioSource === "mic" && id === selectedDeviceId),
+    );
+    const failedExtraMics: string[] = [];
+    for (const extraId of extraMics) {
+      try {
+        const extraStream = await captureMicrophone(extraId, mediaDevices);
+        const sourceId = nextSourceId("mic");
+        namedStreams.push({ id: sourceId, stream: extraStream });
+        activeList.push({
+          id: sourceId,
+          kind: "mic",
+          label: resolveDeviceLabel(extraId),
+          deviceId: extraId,
+          direction: "shared",
+        });
+      } catch {
+        failedExtraMics.push(resolveDeviceLabel(extraId));
       }
+    }
+
+    try {
+      pipelineRef.current = await startAudioWorkletPipeline(
+        namedStreams,
+        workletUrl,
+        buildPipelineCallbacks("shared"),
+      );
+      setActiveSources(activeList);
+      if (failedExtraMics.length > 0) {
+        setNotice({
+          tone: "warning",
+          title: "一部の追加マイクを開始できませんでした",
+          description: `${failedExtraMics.join("・")} を除いた ${activeList.length} 件の入力で翻訳を開始しました。`,
+          canRetry: false,
+        });
+      }
+    } catch (error) {
+      for (const item of namedStreams) {
+        for (const track of item.stream.getTracks()) {
+          track.stop();
+        }
+      }
+      setActiveSources([]);
       const description =
         error instanceof AudioCaptureError
           ? error.message
@@ -753,21 +1042,160 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     await startActiveTranslationClients();
   }, [
     audioSource,
+    buildPipelineCallbacks,
     contextValidation.isOverLimit,
     contextValidation.maxChars,
-    dualManager,
+    nextSourceId,
     options.canOperate,
     options.workletUrl,
-    pauseSessionInternal,
-    primaryClient,
     refreshDevices,
+    resolveDeviceLabel,
     resolveMediaDevices,
     selectedDeviceId,
     startActiveTranslationClients,
+    stopAllPipelines,
     stopLevelMonitor,
     stopSessionInternal,
-    vadGate,
   ]);
+
+  const toggleAdditionalMic = useCallback((deviceId: string) => {
+    setAdditionalMicIds((current) =>
+      current.includes(deviceId) ? current.filter((id) => id !== deviceId) : [...current, deviceId],
+    );
+  }, []);
+
+  const addLiveMicSource = useCallback(
+    async (deviceId: string, direction: "shared" | "toA" | "toB" = "shared") => {
+      if (!options.canOperate) return;
+      const mediaDevices = resolveMediaDevices();
+      const workletUrl = options.workletUrl ?? "/audio-processor.worklet.js";
+      try {
+        const stream = await captureMicrophone(deviceId || undefined, mediaDevices);
+        const sourceId = nextSourceId("mic");
+        const entry: ActiveAudioSource = {
+          id: sourceId,
+          kind: "mic",
+          label: resolveDeviceLabel(deviceId),
+          ...(deviceId ? { deviceId } : {}),
+          direction,
+        };
+        if (direction === "toB") {
+          if (secondaryPipelineRef.current) {
+            secondaryPipelineRef.current.addStream(sourceId, stream);
+          } else {
+            secondaryPipelineRef.current = await startAudioWorkletPipeline(
+              [{ id: sourceId, stream }],
+              workletUrl,
+              buildPipelineCallbacks("toB"),
+            );
+          }
+        } else if (pipelineRef.current) {
+          pipelineRef.current.addStream(sourceId, stream);
+        } else {
+          for (const track of stream.getTracks()) {
+            track.stop();
+          }
+          return;
+        }
+        setActiveSources((current) => [...current, entry]);
+      } catch (error) {
+        const description =
+          error instanceof AudioCaptureError
+            ? error.message
+            : "追加のマイク音声を取得できませんでした。";
+        setNotice({
+          tone: "warning",
+          title: "マイクを追加できませんでした",
+          description,
+          canRetry: false,
+        });
+      }
+    },
+    [
+      buildPipelineCallbacks,
+      nextSourceId,
+      options.canOperate,
+      options.workletUrl,
+      resolveDeviceLabel,
+      resolveMediaDevices,
+    ],
+  );
+
+  const addLiveTabSource = useCallback(
+    async (direction: "shared" | "toA" | "toB" = "shared") => {
+      if (!options.canOperate) return;
+      const mediaDevices = resolveMediaDevices();
+      const workletUrl = options.workletUrl ?? "/audio-processor.worklet.js";
+      try {
+        const stream = await captureTabAudio(mediaDevices);
+        const tabIndex = activeSourcesRef.current.filter((item) => item.kind === "tab").length + 1;
+        const sourceId = nextSourceId("tab");
+        const entry: ActiveAudioSource = {
+          id: sourceId,
+          kind: "tab",
+          label: direction === "toB" ? "タブ音声 (方向B)" : `タブ音声 ${tabIndex}`,
+          direction,
+        };
+        if (direction === "toB") {
+          if (secondaryPipelineRef.current) {
+            secondaryPipelineRef.current.addStream(sourceId, stream);
+          } else {
+            secondaryPipelineRef.current = await startAudioWorkletPipeline(
+              [{ id: sourceId, stream }],
+              workletUrl,
+              buildPipelineCallbacks("toB"),
+            );
+          }
+          setPendingSplitTabTarget(null);
+          setNotice(null);
+        } else if (pipelineRef.current) {
+          pipelineRef.current.addStream(sourceId, stream);
+        } else {
+          for (const track of stream.getTracks()) {
+            track.stop();
+          }
+          return;
+        }
+        setActiveSources((current) => [...current, entry]);
+      } catch (error) {
+        const description =
+          error instanceof AudioCaptureError
+            ? error.message
+            : "追加の他タブ音声を取得できませんでした。";
+        setNotice({
+          tone: "warning",
+          title: "他タブ音声を追加できませんでした",
+          description,
+          canRetry: false,
+        });
+      }
+    },
+    [
+      buildPipelineCallbacks,
+      nextSourceId,
+      options.canOperate,
+      options.workletUrl,
+      resolveMediaDevices,
+    ],
+  );
+
+  const removeLiveSource = useCallback(
+    (sourceId: string) => {
+      const target = activeSourcesRef.current.find((item) => item.id === sourceId);
+      if (!target) return;
+      if (activeSourcesRef.current.length <= 1) {
+        void stopSessionInternal(null);
+        return;
+      }
+      if (target.direction === "toB") {
+        secondaryPipelineRef.current?.removeStream(sourceId);
+      } else {
+        pipelineRef.current?.removeStream(sourceId);
+      }
+      setActiveSources((current) => current.filter((item) => item.id !== sourceId));
+    },
+    [stopSessionInternal],
+  );
 
   startSessionRef.current = startSession;
 
@@ -950,6 +1378,13 @@ export function useTranslatorSession(options: UseTranslatorSessionOptions) {
     devices,
     selectedDeviceId,
     setSelectedDeviceId,
+    additionalMicIds,
+    toggleAdditionalMic,
+    activeSources,
+    pendingSplitTabTarget,
+    addLiveMicSource,
+    addLiveTabSource,
+    removeLiveSource,
     targetLanguageCode,
     updateTargetLanguage,
     echoTargetLanguage,

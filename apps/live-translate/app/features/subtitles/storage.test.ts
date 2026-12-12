@@ -152,6 +152,9 @@ describe("subtitle display settings storage", () => {
         languageA: "ja",
         languageB: "ja",
         autoPauseOppositeDirection: false,
+        inputRouting: "split",
+        inputToA: { source: "tab", deviceId: "" },
+        inputToB: { source: "mic", deviceId: "mic-2" },
       },
       storage,
     );
@@ -160,6 +163,9 @@ describe("subtitle display settings storage", () => {
       languageA: "ja",
       languageB: "en",
       autoPauseOppositeDirection: false,
+      inputRouting: "split",
+      inputToA: { source: "tab", deviceId: "" },
+      inputToB: { source: "mic", deviceId: "mic-2" },
     });
 
     saveAudienceDisplaySettings(
