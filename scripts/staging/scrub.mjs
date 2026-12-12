@@ -4,6 +4,7 @@ const CREDENTIAL_COLUMN =
 const RP_DATABASES = [
   "gdgjp-deck-db",
   "gdgjp-img-db",
+  "gdgjp-live-translate-db",
   "gdgjp-mc-db",
   "gdgjp-meet-db",
   "gdgjp-ost-db",

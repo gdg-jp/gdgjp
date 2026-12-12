@@ -27,6 +27,7 @@ declare global {
     PR_CLIENT_SECRET: string;
     MCP_CLIENT_SECRET: string;
     MEET_CLIENT_SECRET: string;
+    LIVE_TRANSLATE_CLIENT_SECRET: string;
     RESEND_API_KEY?: string;
     EMAIL_FROM?: string;
     BETTER_AUTH_SECRET: string;

@@ -26,6 +26,12 @@ const CI_WORKSPACES = [
   { directory: "apps/roulette", workspace: "@gdgjp/roulette", build: true, e2e: true },
   { directory: "apps/pr", workspace: "@gdgjp/pr", build: true, e2e: true },
   { directory: "apps/meet", workspace: "@gdgjp/meet", build: true, e2e: true },
+  {
+    directory: "apps/live-translate",
+    workspace: "@gdgjp/live-translate",
+    build: true,
+    e2e: true,
+  },
   { directory: "apps/qr", workspace: "@gdgjp/qr", build: true, e2e: true },
   { directory: "apps/website", workspace: "@gdgjp/website", build: true, e2e: true },
   {
@@ -135,6 +141,12 @@ export const DEPLOY_TARGETS = [
     migrate: true,
   },
   {
+    app: "live-translate",
+    workspace: "@gdgjp/live-translate",
+    provider: "cloudflare",
+    migrate: true,
+  },
+  {
     app: "qr",
     workspace: "@gdgjp/qr",
     provider: "cloudflare",
@@ -180,6 +192,7 @@ const GDG_LIB_DEPENDENTS = new Set([
   "roulette",
   "pr",
   "meet",
+  "live-translate",
   "qr",
 ]);
 
@@ -369,6 +382,7 @@ export function classifyChanges(files, { forceAll = false } = {}) {
       "roulette",
       "pr",
       "meet",
+      "live-translate",
     ]) {
       affectedDirectories.add(`apps/${directory}`);
     }

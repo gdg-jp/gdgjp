@@ -79,6 +79,7 @@ export const RELYING_PARTY_APPS = [
   "roulette",
   "pr",
   "meet",
+  "live-translate",
 ];
 
 const BUNDLE_DIRECTORY = ".staging-bundle";
