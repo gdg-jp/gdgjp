@@ -2,10 +2,16 @@ name: AI login
 
 on:
   workflow_dispatch:
-
-concurrency:
-  group: codex-auth
-  cancel-in-progress: false
+    inputs:
+      provider:
+        description: Which CLI to sign in
+        type: choice
+        options: [codex, antigravity]
+        default: codex
+      code:
+        description: "Antigravity only: the authorization code (or callback URL) for the run that is waiting"
+        required: false
+        type: string
 
 permissions: {}
 
@@ -16,7 +22,10 @@ env:
 jobs:
   login:
     name: Sign in to Codex
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.provider != 'antigravity'
+    concurrency:
+      group: codex-auth
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ai-review
@@ -87,3 +96,78 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/codex-auth.mjs prune
+
+  antigravity-login:
+    name: Sign in to Antigravity
+    if: github.ref == 'refs/heads/main' && inputs.provider == 'antigravity' && inputs.code == ''
+    concurrency:
+      group: codex-auth
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ai-review
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install Antigravity CLI
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Sign in with the code from the next run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: node .github/scripts/antigravity-auth.mjs login "$RUNNER_TEMP/agy-home"
+      - name: Encrypt the login
+        id: save
+        env:
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: node .github/scripts/antigravity-auth.mjs save "$RUNNER_TEMP/agy-home" "$RUNNER_TEMP/agy-auth-upload"
+      - name: Store the login
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-auth
+          path: ${{ runner.temp }}/agy-auth-upload/antigravity-auth.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Delete older logins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/antigravity-auth.mjs prune
+
+  antigravity-code:
+    name: Hand the code to the waiting Antigravity login
+    if: github.ref == 'refs/heads/main' && inputs.provider == 'antigravity' && inputs.code != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ai-review
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Encrypt the code
+        env:
+          LOGIN_CODE: ${{ inputs.code }}
+          CODEX_AUTH_KEY: ${{ secrets.CODEX_AUTH_KEY }}
+        run: node .github/scripts/antigravity-auth.mjs put-code "$RUNNER_TEMP/agy-code"
+      - name: Store the code
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-login-code
+          path: ${{ runner.temp }}/agy-code/antigravity-login-code.enc
+          retention-days: 1
+          if-no-files-found: error
