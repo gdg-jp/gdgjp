@@ -11,7 +11,7 @@
 ### 依存と対象範囲
 
 - **先行ステージ**: Stage 01（RP 認証と `apps/aizuchi` 骨格）
-- **対象**: `apps/aizuchi/` のみ
+- **対象**: `apps/aizuchi/`、`scripts/staging/scrub.mjs`、`.github/scripts/staging-secrets.test.mjs`
 - **本ステージで作らないもの**:
   - `AizuchiTrack` Durable Object・投稿の受付・`/ws`（Stage 03）。本ステージの「受付停止」UI はプレースホルダも置かない — トグルは Stage 03 で DO と一緒に足す
   - 投稿ページ `/t/:trackId` の実体（Stage 03）。本ステージでは URL と QR を表示するだけでよい（リンク先はまだ 404）
@@ -30,6 +30,7 @@
 - `@gdgjp/design-system` の `Card` / `EmptyState` / `PageHeader` / `Button` / `Stack` / `Heading` / `Text` / `Toaster` — 画面部品はすべてここから
 - QR 表示: **`apps/tinyurl` が `qrcode.react` で QR 生成を実装済み**（`apps/tinyurl/package.json` の依存）。同じライブラリ・同じ使い方に合わせる（`apps/live-checkin` の `jsqr` は読み取り用なので対象外）
 - `apps/aizuchi/app/features/auth/access.server.ts` の `requireUserWithChapter`（Stage 01 成果物）
+- `scripts/staging/scrub.mjs` / `docs/engineering/staging.md` / `.github/scripts/staging-secrets.test.mjs` — `CREDENTIAL_COLUMN` に一致する列の分類規約（`gdgjp-screen-db` の `stage.output_token`、`gdgjp-deck-db` の `deck.dock_token`、`gdgjp-roster-db` の `events.view_token` 等が先例）
 
 ---
 
@@ -58,6 +59,20 @@ CREATE INDEX tracks_event_idx ON tracks (event_id);
 
 - `id` は `crypto.randomUUID()`（ost の ID 生成と同じ。`apps/ost/workers/ost-board.ts` 参照）。トラック URL の推測を防ぐ程度のエントロピーがあればよい
 - `stopped`（受付停止）はここに**持たせない**。進行中の状態は DO 側が正本（`00-overview.md` §3）
+
+#### Staging 同期時の `tracks.view_token` 分類（`scripts/staging/scrub.mjs`）
+
+`tracks.view_token` は `scripts/staging/scrub.mjs` の `CREDENTIAL_COLUMN`（`/(token|secret|password|private|cipher|_enc$|credential|nonce|cookie|webhook|api_?key)/i`）に一致するため、未分類のままだと nightly staging sync が停止する。`SCRUB` に `"gdgjp-aizuchi-db"` を追加し、**scrub で再生成（rotate）する**方針を採る:
+
+```js
+"gdgjp-aizuchi-db": {
+  scrub: ['UPDATE "tracks" SET "view_token" = lower(hex(randomblob(24)));'],
+  reviewed: ["tracks.view_token"],
+},
+```
+
+- **理由（保持ではなく再生成を選ぶ根拠）**: `gdgjp-screen-db`（`stage.output_token`）・`gdgjp-deck-db`（`deck.dock_token`）・`gdgjp-roster-db`（`events.view_token`）のように `scrub: []` で保持する先例もあるが、Aizuchi では再生成を選ぶ。`view_token` は URL に埋め込む閲覧 capability token であり、再生成することで (1) ステージングのログ・画面共有等から漏れた URL トークンが本番の `/overlay/:trackId/:token`・`/stage/:trackId/:token`・`/ws` で通用するのを防げる（逆も同様）、(2) `UPDATE` なので外部キー制約・`NOT NULL` 制約に抵触せず、同期直後も全トラックが有効な 48 文字の URL-safe hex トークン（192 bit）を持ったままステージング運営画面から URL をコピーして即検証できる。
+- **Stage 03 への引き継ぎ**: Stage 03 で `tracks.view_token_generation`（`0003_track_lifecycle.sql`）を追加すると、同じく `CREDENTIAL_COLUMN`（`/token/i`）に一致するため、そのマイグレーションと同時に `SCRUB["gdgjp-aizuchi-db"].reviewed` へ追記する。
 
 ### 2. feature 構成（`app/features/registry/`）
 
@@ -102,6 +117,11 @@ CREATE INDEX tracks_event_idx ON tracks (event_id);
 - `README.md` / `ARCHITECTURE.md`（registry feature の追記）
 - QR ライブラリを足す場合のみ `package.json` + `pnpm-lock.yaml`
 
+### モノレポ（staging scrub 分類）
+
+- `scripts/staging/scrub.mjs`（`SCRUB` に `"gdgjp-aizuchi-db"` エントリを追加し、`tracks.view_token` を再生成対象 + `reviewed` として登録）
+- `.github/scripts/staging-secrets.test.mjs`（`gdgjp-aizuchi-db` の `scrubPlan` が `unreviewed: []` となり、`UPDATE "tracks"` が含まれること・FK 整合性を検証する回帰ケースを追加）
+
 ---
 
 ## Verification — 完了条件と検証
@@ -112,6 +132,7 @@ CREATE INDEX tracks_event_idx ON tracks (event_id);
 2. 別のチャプターメンバーでログインしても同じイベントが見え、編集できる
 3. 41 文字の名前・不正な日付が拒否され、エラーがトーストで出る
 4. `view_token` 再発行で overlay / stage URL の文字列が変わる
+5. `scrubPlan("gdgjp-aizuchi-db", { tracks: ["view_token"], oidc_session: ["access_token", "refresh_token", "id_token", "access_token_expires_at"] })` が `unreviewed: []` になり、`UPDATE "tracks" SET "view_token" = lower(hex(randomblob(24)));` を返す
 
 ### コマンド
 
@@ -122,6 +143,7 @@ pnpm --filter @gdgjp/aizuchi test
 pnpm --filter @gdgjp/aizuchi build
 pnpm --filter @gdgjp/aizuchi test:e2e
 node scripts/check-ui-conventions.mjs --app apps/aizuchi
+node --test .github/scripts/staging-secrets.test.mjs
 pnpm ci:quick
 ```
 
@@ -130,12 +152,13 @@ pnpm ci:quick
 - **`registry.server.test.ts`**: イベント削除でトラックが残らない（CASCADE。残ると DO 名だけが生きて幽霊トラックになる）
 - **`urls.test.ts`**: 3 種の URL 形式の固定（Stage 03〜04 との契約。形式が変わると印刷済み QR が死ぬ）
 - **`view_token` 再発行後、旧トークンで組んだ URL が一致しない**こと
+- **`.github/scripts/staging-secrets.test.mjs`**: `"gdgjp-aizuchi-db"` の `tracks.view_token` が分類済み（`unreviewed: []`）で、scrub 文としてトークン再生成 `UPDATE` が含まれること
 - **e2e**: チャプター未所属ユーザーが `/events/:eventId` に到達できない
 
 ### 手動 E2E
 
 1. `pnpm --filter @gdgjp/aizuchi dev` → `/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/`
 2. イベント「DevFest Tokyo 2026」（held_on 任意）を作成 → 詳細へ
-3. トラック「Track A」を作成 → QR が表示され、スマホで読むと `http://localhost:5194/t/<UUID>` が開く（この時点では 404 でよい）
+3. トラック「Track A」を作成 → QR が表示され、スマホで読むと `http://localhost:5196/t/<UUID>` が開く（この時点では 404 でよい）
 4. `view_token` を再発行し、stage URL のコピー内容が変わることを確認
 5. 別ユーザー `/dev/login?as=organizer2&chapter=2:osaka:organizer` で同じイベントが見え、トラックを追加できる

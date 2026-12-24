@@ -109,7 +109,7 @@
 ```sh
 # ローカルでのシェル動作確認（workspace 外なので npm）
 cd apps/aizuchi/desktop && npm install
-AIZUCHI_ORIGIN=http://localhost:5194 npm start
+AIZUCHI_ORIGIN=http://localhost:5196 npm start
 # パッケージング（macOS 上で mac/win 両方。cwd は desktop/。--all を忘れると現在の OS/CPU のみ）
 npm run pack -- --all
 ls dist/*.zip   # darwin-universal と win32-x64 の 2 つだけがあること（win32-universal 等の直積が無いこと）

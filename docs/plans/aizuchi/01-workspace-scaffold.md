@@ -32,7 +32,8 @@
 - [`../meet/01-workspace-scaffold.md`](../meet/01-workspace-scaffold.md) — 本ステージと同型の実施済み計画。「読むべきもの」「再利用する既存実装」「設計」の各節は本ステージにもそのまま当てはまる
 - `apps/roulette/` 一式 — 最小 RP アプリの手本（コピー元）
 - `apps/pr/tests/architecture/` — アーキテクチャテストの移植元
-- `.github/scripts/changed-workspaces.mjs`, `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, `scripts/run-ci.mjs` — CI / Deploy の登録
+- `.github/scripts/changed-workspaces.mjs`, `.github/workflows/deploy.yml`, `scripts/run-isolated-e2e.mjs` — CI / Deploy / 隔離 E2E の登録（`.github/workflows/ci.yml` は `changed-workspaces.mjs` の matrix 駆動、`scripts/run-ci.mjs` は `apps/*/package.json` 走査のためアプリ単位の登録は不要）
+- `scripts/staging/staging.mjs`, `scripts/staging/scrub.mjs`, `.github/scripts/ai-review-preview.mjs` — staging / プレビュー登録（`.github/scripts/staging.test.mjs`, `staging-secrets.test.mjs`, `ai-review-preview.test.mjs` で検証）
 
 ### 再利用する既存実装（書き直さない）
 
@@ -56,7 +57,7 @@
 | Service binding | `ACCOUNTS → gdgjp-accounts`（Stage 01 はこれのみ。Durable Object は Stage 03 で足す） |
 | `[vars]` | `ENVIRONMENT = "production"`, `APP_URL = "https://aizuchi.gdgs.jp"`, `ACCOUNTS_URL` / `IDP_URL` = `"https://accounts.gdgs.jp"`, `IDP_CLIENT_ID = "aizuchi"` |
 | Secrets（`.dev.vars.example`） | `RP_SESSION_SECRET`, `IDP_CLIENT_SECRET` |
-| dev / CI E2E / inspector ポート | **`5194` / `6194` / `9294`**（`5193` は meet が使用済み） |
+| dev / CI E2E / inspector ポート | **`5196` / `6196` / `9296`**（`5193` は meet、`5194` は `qr` および `verify-apps` の `live-checkin`、`5195` は `live-translate` が使用済み。`live-translate` の `inspectorPort` は現状 `9294` のため `9295` との将来の衝突を避け `9296` とする） |
 | cookie prefix | `gdgjp-aizuchi` |
 | ブランド表記 / ナビゲーション | `Aizuchi` / `/`（「イベント一覧」） |
 
@@ -85,18 +86,25 @@ meet Stage 01 Design §5 と同一配線で、`MEET_*` に相当する 5 ファ�
 | ファイル | 追加内容 |
 |---|---|
 | `apps/accounts/wrangler.toml` | `AIZUCHI_CLIENT_ID = "aizuchi"`、`AIZUCHI_REDIRECT_URLS = "https://aizuchi.gdgs.jp/api/auth/callback/gdgjp"` |
-| `apps/accounts/.dev.vars.example` | `AIZUCHI_CLIENT_SECRET=""`、`AIZUCHI_CLIENT_ID=aizuchi`、`AIZUCHI_REDIRECT_URLS=http://localhost:5194/api/auth/callback/gdgjp` |
+| `apps/accounts/.dev.vars.example` | `AIZUCHI_CLIENT_SECRET=""`、`AIZUCHI_CLIENT_ID=aizuchi`、`AIZUCHI_REDIRECT_URLS=http://localhost:5196/api/auth/callback/gdgjp` |
 | `apps/accounts/types/env.d.ts` | `AIZUCHI_CLIENT_SECRET: string;` |
 | `apps/accounts/app/features/oauth/seed-clients.server.ts` | `collectSpecs()` に `["Aizuchi", env.AIZUCHI_CLIENT_ID, env.AIZUCHI_CLIENT_SECRET, env.AIZUCHI_REDIRECT_URLS]` |
 | `apps/accounts/app/features/oauth/rp-session.server.ts` | `firstPartyRpClientIds()` に `env.AIZUCHI_CLIENT_ID`（漏れるとログイン後の全リクエストが失敗する） |
 
 変更後 `pnpm --filter @gdgjp/accounts cf-typegen` を実行する（生成物はコミットしない）。
 
-### 6. モノレポ CI / Deploy 配線
+### 6. モノレポ CI / Deploy / Staging / Preview 配線
 
-meet Stage 01 Design §6 と同一の 7 箇所に `aizuchi` を追加する: `.github/scripts/changed-workspaces.mjs`（`CI_WORKSPACES` / `DEPLOY_TARGETS` / `GDG_LIB_DEPENDENTS` / design-system 連動配列）、`changed-workspaces.test.mjs`（配列長と期待値）、`.github/workflows/ci.yml`（Typecheck / Test / Build の parallel ステップと E2E の dev vars。ポートは `6194`）、`.github/workflows/deploy.yml`、`.github/scripts/workflows.test.mjs`、`scripts/run-ci.mjs`。
+現在の `main` では `.github/workflows/ci.yml`（Typecheck / Test / Build / E2E すべて `changed-workspaces.mjs` の出力・`matrix.app` 駆動）および `scripts/run-ci.mjs`（`apps/*/package.json` の自動走査と `classifyChanges([], { forceAll: true }).e2e` 駆動）にアプリ単位の登録は無い。以下の実在する登録先へ `aizuchi` を追加する。
 
-これに加えて **`scripts/run-isolated-e2e.mjs` の `ports` 表に `aizuchi: [6194]` を追加する**。隔離 E2E ランナーはこの表からテスト用 `.dev.vars` と Accounts のコールバック URL を生成し、未登録のワークスペースをスキップするため、CI ファイル側だけに登録しても `pnpm test:e2e` にローカル認証設定が供給されない（`meet: [6193]` と同じ 1 行の形式）。
+1. `.github/scripts/changed-workspaces.mjs`（`CI_WORKSPACES` / `DEPLOY_TARGETS` / `GDG_LIB_DEPENDENTS` / `packages/design-system` 連動配列）
+2. `.github/scripts/changed-workspaces.test.mjs`（期待値の更新）
+3. `.github/workflows/deploy.yml`（`parallel` ステップへの `aizuchi` 追加）
+4. `.github/scripts/workflows.test.mjs`（`cloudflareWorkspaces` への `aizuchi` 追加）
+5. **`scripts/run-isolated-e2e.mjs` の `ports` 表に `aizuchi: [6196]` を追加する**。隔離 E2E ランナーはこの表からテスト用 `.dev.vars` と Accounts のコールバック URL を生成し、未登録のワークスペースをスキップするため、ここへの登録が無いと `pnpm test:e2e` にローカル認証設定が供給されない（`meet: [6193]` と同じ 1 行の形式）
+6. `scripts/staging/staging.mjs` の `RELYING_PARTY_APPS` に `"aizuchi"` を追加する（`.github/scripts/staging.test.mjs` が全 `RELYING_PARTY_APPS` と `DEPLOY_TARGETS` の整合を検査）
+7. `scripts/staging/scrub.mjs` の `RP_DATABASES` に `"gdgjp-aizuchi-db"` を追加する（`oidc_session` の scrub が自動適用される。ドメインテーブル `tracks.view_token` の分類は Stage 02 で `SCRUB["gdgjp-aizuchi-db"]` を追加する。検証は `.github/scripts/staging-secrets.test.mjs`）
+8. `.github/scripts/ai-review-preview.mjs` の `PREVIEW_APPS` に `"aizuchi"` を追加する（`.github/scripts/ai-review-preview.test.mjs` が `playwright.config.ts` と `test:e2e` スクリプトの存在・引数転送を検査）
 
 ### 制約
 
@@ -132,8 +140,11 @@ meet Stage 01 Design §6 と同一の 7 箇所に `aizuchi` を追加する: `.g
 ### モノレポ登録・ドキュメント
 
 - `.github/scripts/changed-workspaces.mjs`, `.github/scripts/changed-workspaces.test.mjs`, `.github/scripts/workflows.test.mjs`
-- `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`
-- `scripts/run-ci.mjs`, `scripts/run-isolated-e2e.mjs`（`ports` に `aizuchi: [6194]`）
+- `.github/workflows/deploy.yml`
+- `scripts/run-isolated-e2e.mjs`（`ports` に `aizuchi: [6196]`）
+- `scripts/staging/staging.mjs`（`RELYING_PARTY_APPS` に `"aizuchi"`）、`.github/scripts/staging.test.mjs`
+- `scripts/staging/scrub.mjs`（`RP_DATABASES` に `"gdgjp-aizuchi-db"`）、`.github/scripts/staging-secrets.test.mjs`
+- `.github/scripts/ai-review-preview.mjs`（`PREVIEW_APPS` に `"aizuchi"`）、`.github/scripts/ai-review-preview.test.mjs`
 - `docs/applications.md`, `pnpm-lock.yaml`（`pnpm install` により更新）
 
 ---
@@ -172,11 +183,12 @@ pnpm ci:quick
 - **`e2e/auth.spec.ts`**: 未ログインの `/` → `/signin?return_to=%2F`、`/dev/login` でチャプターありログイン → 「Aizuchi」と空状態
 - **`tests/architecture/route-urls.test.ts`**: Stage 01 の公開ルート集合をスナップショットで固定（後続ステージの公開ルート追加を意図的な差分にする）
 - **`.github/scripts/changed-workspaces.test.mjs` & `workflows.test.mjs`**: `@gdgjp/aizuchi` / `aizuchi` の登録漏れ検知
+- **`.github/scripts/staging.test.mjs`, `staging-secrets.test.mjs`, `ai-review-preview.test.mjs`**: `RELYING_PARTY_APPS`・`RP_DATABASES`・`PREVIEW_APPS` 登録の整合検知
 
 ### 手動 E2E
 
 1. `cp apps/aizuchi/.dev.vars.example apps/aizuchi/.dev.vars` し、secrets を埋める
-2. `pnpm --filter @gdgjp/aizuchi migrate:local` → `pnpm --filter @gdgjp/aizuchi dev`（`:5194`）
-3. `http://localhost:5194/` → `/signin?return_to=%2F` へリダイレクトされることを確認
-4. `http://localhost:5194/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/` → 「Aizuchi」と空状態
-5. `http://localhost:5194/dev/login?as=guest1&chapter=none&return_to=/` → `/no-chapter` が表示される
+2. `pnpm --filter @gdgjp/aizuchi migrate:local` → `pnpm --filter @gdgjp/aizuchi dev`（`:5196`）
+3. `http://localhost:5196/` → `/signin?return_to=%2F` へリダイレクトされることを確認
+4. `http://localhost:5196/dev/login?as=organizer1&chapter=1:tokyo:organizer&return_to=/` → 「Aizuchi」と空状態
+5. `http://localhost:5196/dev/login?as=guest1&chapter=none&return_to=/` → `/no-chapter` が表示される

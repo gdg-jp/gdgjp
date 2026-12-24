@@ -197,8 +197,8 @@ pnpm ci:quick
 ### 手動 E2E
 
 1. `pnpm --filter @gdgjp/aizuchi dev` → 運営でイベント・トラック作成（Stage 02 の手順）
-2. `npx wscat -c "ws://localhost:5194/ws?track=<id>&token=<token>"` → `hello` が届く
-3. 別ブラウザで `http://localhost:5194/t/<id>` → 「テスト」と投稿 → wscat に `comment` が届く
+2. `npx wscat -c "ws://localhost:5196/ws?track=<id>&token=<token>"` → `hello` が届く
+3. 別ブラウザで `http://localhost:5196/t/<id>` → 「テスト」と投稿 → wscat に `comment` が届く
 4. 連投して「連投はできません」、61 文字で「60文字を超えています」が出る
 5. 運営画面で停止 → wscat に `stopped: true`、投稿ページに「受付を停止しています」
 6. **投稿ページのタブを開いたまま**運営画面で再開 → リロードせずに 15 秒以内でフォームが再有効化され、同じタブから投稿が通る
