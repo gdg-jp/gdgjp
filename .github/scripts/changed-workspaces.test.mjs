@@ -74,6 +74,7 @@ test("propagates gdg-lib changes to every dependent application", () => {
     "@gdgjp/pr",
     "@gdgjp/meet",
     "@gdgjp/live-translate",
+    "@gdgjp/aizuchi",
     "@gdgjp/qr",
     "@gdgjp/website",
     "@gdgjp/gdg-lib",
@@ -97,6 +98,7 @@ test("propagates gdg-lib changes to every dependent application", () => {
       "pr",
       "meet",
       "live-translate",
+      "aizuchi",
       "qr",
       "website",
     ],
@@ -106,9 +108,9 @@ test("propagates gdg-lib changes to every dependent application", () => {
 test("fans common configuration changes out to every target", () => {
   const result = classifyChanges(["pnpm-lock.yaml"]);
 
-  assert.equal(result.ci.length, 27);
-  assert.equal(result.build.length, 25);
-  assert.equal(result.deploy.length, 23);
+  assert.equal(result.ci.length, 28);
+  assert.equal(result.build.length, 26);
+  assert.equal(result.deploy.length, 24);
   assert.equal(result.openapi, true);
 });
 
@@ -118,13 +120,13 @@ test("treats workflow and detector changes as global for their consumers", () =>
   const detector = classifyChanges([".github/scripts/changed-workspaces.mjs"]);
   const action = classifyChanges([".github/actions/playwright-fonts/action.yml"]);
 
-  assert.equal(ci.ci.length, 27);
+  assert.equal(ci.ci.length, 28);
   assert.equal(ci.deploy.length, 0);
   assert.equal(deploy.ci.length, 0);
-  assert.equal(deploy.deploy.length, 23);
-  assert.equal(detector.ci.length, 27);
-  assert.equal(detector.deploy.length, 23);
-  assert.equal(action.ci.length, 27);
+  assert.equal(deploy.deploy.length, 24);
+  assert.equal(detector.ci.length, 28);
+  assert.equal(detector.deploy.length, 24);
+  assert.equal(action.ci.length, 28);
   assert.equal(action.deploy.length, 0);
 });
 
@@ -163,8 +165,8 @@ test("manual execution selects every CI and deploy target", () => {
   const result = classifyChanges([], { forceAll: true });
 
   assert.equal(result.full, true);
-  assert.equal(result.ci.length, 27);
-  assert.equal(result.deploy.length, 23);
+  assert.equal(result.ci.length, 28);
+  assert.equal(result.deploy.length, 24);
   assert.equal(result.lint, true);
   assert.equal(result.cli, true);
 });
@@ -187,6 +189,7 @@ test("GDG UI changes validate and deploy its consumers", () => {
     "@gdgjp/pr",
     "@gdgjp/meet",
     "@gdgjp/live-translate",
+    "@gdgjp/aizuchi",
   ]);
   assert.deepEqual(result.build, [
     "@gdgjp/design-system",
@@ -204,6 +207,7 @@ test("GDG UI changes validate and deploy its consumers", () => {
     "@gdgjp/pr",
     "@gdgjp/meet",
     "@gdgjp/live-translate",
+    "@gdgjp/aizuchi",
   ]);
   assert.deepEqual(result.e2e, [
     "design-system",
@@ -221,6 +225,7 @@ test("GDG UI changes validate and deploy its consumers", () => {
     "pr",
     "meet",
     "live-translate",
+    "aizuchi",
   ]);
   assert.deepEqual(
     result.deploy.map(({ app }) => app),
@@ -239,6 +244,7 @@ test("GDG UI changes validate and deploy its consumers", () => {
       "pr",
       "meet",
       "live-translate",
+      "aizuchi",
     ],
   );
 });

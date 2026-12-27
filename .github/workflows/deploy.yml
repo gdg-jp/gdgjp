@@ -252,6 +252,12 @@ jobs:
               pnpm --filter @gdgjp/live-translate build
               pnpm --filter @gdgjp/live-translate run deploy
               pnpm --filter @gdgjp/live-translate migrate:remote
+          - name: Build, deploy, and migrate aizuchi
+            if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'aizuchi')
+            run: |
+              pnpm --filter @gdgjp/aizuchi build
+              pnpm --filter @gdgjp/aizuchi run deploy
+              pnpm --filter @gdgjp/aizuchi migrate:remote
           - name: Build and deploy qr
             if: contains(fromJSON(needs.changes.outputs.deploy-apps), 'qr')
             run: |

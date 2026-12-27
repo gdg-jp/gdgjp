@@ -79,6 +79,7 @@ export function firstPartyRpClientIds(env: Env): string[] {
     env.PR_CLIENT_ID,
     env.MEET_CLIENT_ID,
     env.LIVE_TRANSLATE_CLIENT_ID,
+    env.AIZUCHI_CLIENT_ID,
   ].filter(Boolean);
 }
 

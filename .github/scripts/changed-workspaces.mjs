@@ -32,6 +32,7 @@ const CI_WORKSPACES = [
     build: true,
     e2e: true,
   },
+  { directory: "apps/aizuchi", workspace: "@gdgjp/aizuchi", build: true, e2e: true },
   { directory: "apps/qr", workspace: "@gdgjp/qr", build: true, e2e: true },
   { directory: "apps/website", workspace: "@gdgjp/website", build: true, e2e: true },
   {
@@ -147,6 +148,12 @@ export const DEPLOY_TARGETS = [
     migrate: true,
   },
   {
+    app: "aizuchi",
+    workspace: "@gdgjp/aizuchi",
+    provider: "cloudflare",
+    migrate: true,
+  },
+  {
     app: "qr",
     workspace: "@gdgjp/qr",
     provider: "cloudflare",
@@ -193,6 +200,7 @@ const GDG_LIB_DEPENDENTS = new Set([
   "pr",
   "meet",
   "live-translate",
+  "aizuchi",
   "qr",
 ]);
 
@@ -383,6 +391,7 @@ export function classifyChanges(files, { forceAll = false } = {}) {
       "pr",
       "meet",
       "live-translate",
+      "aizuchi",
     ]) {
       affectedDirectories.add(`apps/${directory}`);
     }

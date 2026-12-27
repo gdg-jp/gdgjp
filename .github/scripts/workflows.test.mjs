@@ -20,6 +20,7 @@ test("Cloudflare pipelines invoke the package deploy script unambiguously", () =
     "roulette",
     "meet",
     "live-translate",
+    "aizuchi",
     "qr",
     "mcp",
     "website",

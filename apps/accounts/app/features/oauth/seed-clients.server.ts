@@ -110,6 +110,7 @@ export function collectSpecs(env: Env): ClientSpec[] {
       env.LIVE_TRANSLATE_CLIENT_SECRET,
       env.LIVE_TRANSLATE_REDIRECT_URLS,
     ],
+    ["Aizuchi", env.AIZUCHI_CLIENT_ID, env.AIZUCHI_CLIENT_SECRET, env.AIZUCHI_REDIRECT_URLS],
   ] as const;
   return apps.flatMap(([clientName, clientId, clientSecret, redirectUrls]) =>
     clientId && clientSecret

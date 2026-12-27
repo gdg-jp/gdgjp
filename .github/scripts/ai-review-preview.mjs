@@ -22,6 +22,7 @@ export const PREVIEW_APPS = [
   "roulette",
   "meet",
   "live-translate",
+  "aizuchi",
   "qr",
 ];
 export const SUBMODULES = [

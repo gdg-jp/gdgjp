@@ -32,6 +32,7 @@ const ports = {
   pr: [6191, 5298, 5299],
   meet: [6193],
   "live-translate": [6195],
+  aizuchi: [6196],
   qr: [6194],
   "design-system": [6016, 6017],
 };

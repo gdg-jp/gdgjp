@@ -80,6 +80,7 @@ export const RELYING_PARTY_APPS = [
   "pr",
   "meet",
   "live-translate",
+  "aizuchi",
 ];
 
 const BUNDLE_DIRECTORY = ".staging-bundle";
