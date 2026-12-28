@@ -8,13 +8,13 @@ import type {
   MeetRpcResult,
   MeetUserAvatar,
 } from "@gdgjp/gdg-lib";
+import { sanitizeAvatarUrl } from "~/features/users/avatar-url";
 
 export const MAX_MEET_DIRECTORY_CHAPTER_IDS = 50;
 
 export const MAX_MEET_AVATAR_EMAILS = 200;
 
 const SQL_EMAIL_CHUNK_SIZE = 50;
-const MAX_AVATAR_URL_LENGTH = 2048;
 
 const DEFAULT_ROLES: readonly ChapterRole[] = ["organizer", "member"];
 const VALID_ROLES = new Set<string>(DEFAULT_ROLES);
@@ -142,20 +142,6 @@ function normalizeMeetEmail(raw: string): string {
     return `${local.replaceAll(".", "")}@${domain}`;
   }
   return `${local}@${domain}`;
-}
-
-function sanitizeAvatarUrl(raw: string | null | undefined): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_AVATAR_URL_LENGTH) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:") return null;
-    if (parsed.username || parsed.password) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
 }
 
 const SQL_NORMALIZED_USER_EMAIL = `

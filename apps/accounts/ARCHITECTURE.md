@@ -11,14 +11,14 @@
 | Developer OAuth client ownership, validation and management | `app/features/developer-apps/` |
 | Chapter directory, regional classification and chapter administration | `app/features/chapters/` |
 | Membership queries, atomic mutations, requests and chapter management | `app/features/memberships/` |
-| User lookup and super-admin user management | `app/features/users/` |
+| User lookup, super-admin user management, and avatar lookup by user ID for other Workers (`UserAvatarService`) | `app/features/users/` |
 | Onboarding policy, skip cookie and chapter selection wizard | `app/features/onboarding/` |
 | Organizer-issued chapter invite links and invite acceptance | `app/features/invites/` |
 | Account dashboard | `app/features/dashboard/` |
 | Membership email notifications | `app/features/notifications/` |
 | Independent Google Workspace OAuth linking, encryption and token vending | `app/features/google-workspace/` |
 | Shared crypto, typed request/data boundaries and localization | `app/lib/` |
-| Worker fetch boundary and initial trusted-client setup | `workers/app.ts` |
+| Worker fetch boundary, RPC entrypoints for other Workers, and initial trusted-client setup | `workers/app.ts` |
 | Database evolution | `migrations/` (`schema.sql` is generated) |
 
 - Frontend code has three categories: reusable domain-free primitives in `app/components/`, domain widgets in `app/features/<domain>/components/`, and composed screens directly in `app/routes/<domain>/`. Shared application layouts live in `app/layouts/`.
