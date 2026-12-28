@@ -80,6 +80,6 @@ Evidence: screenshots of `/`, the filled form with preview counts, and each erro
 it, because `createMeeting` would then call the real Meet and Calendar APIs. The directory
 failure message is the expected local outcome, not a defect: the host-organizer source needs the
 `ACCOUNTS_DIRECTORY` RPC. With `--accounts` the RPC exists but the dev user has no Accounts
-identity, so the result may instead be the `forbidden` variant
+identity (`apps/meet/e2e/chapter-directory.spec.ts` seeds one and covers the counts), so the result may instead be the `forbidden` variant
 チャプターメンバーの取得には、いずれかのチャプターへの所属が必要です。…; record whichever appears. Preview counts never include member emails; the creator is always one co-host. The
 date and time defaults depend on the current time, so do not assert exact values.

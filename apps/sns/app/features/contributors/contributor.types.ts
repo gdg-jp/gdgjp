@@ -16,5 +16,5 @@ export type ContributorCandidate = { email: string; name: string; image: string 
 
 export type ContributorCandidateSearch = {
   candidates: ContributorCandidate[];
-  error: "accounts_sign_in_required" | "accounts_search_failed" | null;
+  error: "accounts_search_forbidden" | "accounts_search_failed" | null;
 };

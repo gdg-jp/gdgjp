@@ -49,12 +49,11 @@ results.
 
 ## Gotchas
 
-- Dev-login sessions carry no Accounts access token. A non-empty candidate query calls
-  `getAccessToken`, which throws `ClaimsUnavailableError`; the source returns a `500`.
-  A failed `useFetcher().load` goes to the route error boundary, so the Settings page
-  can be replaced before `追加` is chosen. A real OIDC session through local Accounts,
-  with an Accounts user who may search users, is the only local path for the search.
-  That path is outside this map until the helper provides it.
+- Candidate search calls Accounts' `DirectoryService.searchUsers` as the signed-in user's
+  Accounts `sub` (`dev-<as>` after a dev login). The verification stack has no such Accounts
+  user, so a non-empty query answers `502` without Accounts and `403` with it; the suggestion
+  list shows the reason and Settings stays rendered. `apps/sns/e2e/settings.spec.ts` seeds an
+  Accounts organizer and covers a successful search.
 - The access check compares emails without case. Dev-login emails are
   `<as>@dev.local`, so the member's email is `verify-sns-member@dev.local`.
 - The browser accepts `name@host` as a valid email, but the server requires a dot in the

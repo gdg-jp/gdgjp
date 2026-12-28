@@ -1,4 +1,4 @@
-import type { ChapterRole, MeetActor, MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { ChapterRole, DirectoryMember } from "@gdgjp/gdg-lib";
 import { DirectoryError, fetchChapterMembers } from "~/features/directory/directory.server";
 import type { CalendarAttendee } from "~/features/google/calendar.server";
 import { normalizeEmail } from "~/features/google/email";
@@ -13,7 +13,7 @@ import {
   type ResolvedInvitee,
   resolveInvitees,
 } from "./invitees";
-import type { InviteeRole, MeetingInviteeRecord, MeetingRecord } from "./meeting";
+import type { InviteeRole, MeetActor, MeetingInviteeRecord, MeetingRecord } from "./meeting";
 
 export function trimTrailingSlash(value: string): string {
   return value.endsWith("/") ? value.slice(0, -1) : value;
@@ -61,7 +61,7 @@ export async function fetchMembersForSources(
   env: Env,
   actor: MeetActor,
   sources: readonly InviteSourceInput[],
-): Promise<MeetDirectoryMember[]> {
+): Promise<DirectoryMember[]> {
   const chapterIdSet = new Set<number>();
   let needsAllRoles = false;
 
@@ -76,8 +76,7 @@ export async function fetchMembersForSources(
   if (chapterIdSet.size === 0) return [];
 
   const roles: ChapterRole[] = needsAllRoles ? ["organizer", "member"] : ["organizer"];
-  return fetchChapterMembers(env, {
-    actor,
+  return fetchChapterMembers(env, actor.user.id, {
     chapterIds: [...chapterIdSet],
     roles,
   });
@@ -159,7 +158,7 @@ export function summarizeInviteeDiff(
 export function resolveCreatorDisplayName(
   meeting: Pick<MeetingRecord, "createdByEmail">,
   existingInvitees: readonly MeetingInviteeRecord[],
-  chapterMembers: readonly MeetDirectoryMember[],
+  chapterMembers: readonly DirectoryMember[],
 ): string {
   const creatorNorm = normalizeEmail(meeting.createdByEmail);
   const existingCreator = existingInvitees.find((inv) => inv.emailNormalized === creatorNorm);
@@ -183,7 +182,7 @@ export async function previewEditMeetingInvitees(
     return { ok: false, error: firstError };
   }
 
-  let chapterMembers: MeetDirectoryMember[];
+  let chapterMembers: DirectoryMember[];
   try {
     chapterMembers = await fetchMembersForSources(env, actor, parsed.data.sources);
   } catch (error) {

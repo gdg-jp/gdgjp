@@ -1,9 +1,10 @@
-import type { MeetActor, MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { DirectoryMember } from "@gdgjp/gdg-lib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoogleConnectionRow } from "~/features/google/connection.server";
 import { GOOGLE_CONNECTION_AAD, encryptRefreshToken } from "~/features/google/encryption.server";
 import { resetGoogleAccessTokenCache } from "~/features/google/token.server";
 import { createMeeting, previewMeetingInvitees } from "./create.server";
+import type { MeetActor } from "./meeting";
 
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
 const HOST_EMAIL = "community-support@gdgoc.jp";
@@ -319,7 +320,7 @@ function createFakeMeetingsDb(
 
 async function createConnectedEnv(options: {
   connected?: boolean;
-  members?: MeetDirectoryMember[];
+  members?: DirectoryMember[];
   registeredEmails?: string[];
   shareChecks?: Array<{
     email_normalized: string;
@@ -359,9 +360,12 @@ async function createConnectedEnv(options: {
     ok: true,
     members: options.members ?? [],
   });
-  const listRegisteredEmails = vi.fn().mockResolvedValue({
+  const findUsersByEmail = vi.fn().mockResolvedValue({
     ok: true,
-    emails: options.registeredEmails ?? ["guest@example.com"],
+    users: (options.registeredEmails ?? ["guest@example.com"]).map((emailNormalized) => ({
+      emailNormalized,
+      image: null,
+    })),
   });
 
   const env = {
@@ -371,7 +375,7 @@ async function createConnectedEnv(options: {
     GOOGLE_CLIENT_SECRET: "google-client-secret",
     GOOGLE_TOKEN_ENCRYPTION_KEY: TEST_KEY,
     GOOGLE_HOST_EMAIL: HOST_EMAIL,
-    ACCOUNTS_DIRECTORY: { listChapterMembers, listRegisteredEmails },
+    ACCOUNTS_DIRECTORY: { listChapterMembers, findUsersByEmail },
     MEET_JOBS: { send: queueSend },
   } as unknown as Env;
 
@@ -484,7 +488,7 @@ describe("createMeeting", () => {
 
     expect(result).toEqual({ ok: true, meetingId: "id-1" });
     expect(listChapterMembers).toHaveBeenCalledWith({
-      actor: { ...ACTOR, user: { ...ACTOR.user, id: "accounts-u-creator" } },
+      actorSub: "accounts-u-creator",
       chapterIds: [1],
       roles: ["organizer"],
     });

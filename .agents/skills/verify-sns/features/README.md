@@ -104,8 +104,8 @@ contributor row is redirected to `/no-chapter`.
   exists, so these stay outside the map. `sns-x-connect` stops at the authorization
   redirect.
 - Accounts contributor search (`/api/contributor-candidates` with a non-empty query).
-  Dev-login sessions have no Accounts access token, so the endpoint cannot succeed
-  locally without a real OIDC session. See [contributors.md](contributors.md#gotchas).
+  The stack has no Accounts user behind a dev login, so the search cannot succeed here;
+  `apps/sns/e2e/settings.spec.ts` covers it. See [contributors.md](contributors.md#gotchas).
 - The cron handler (`scheduled` in `workers/app.ts`): scheduled X publishing and the
   GitHub Actions dispatch for Google Photos. Dev Vite mode does not run it, and
   triggering it locally would attempt X and GitHub calls. See
