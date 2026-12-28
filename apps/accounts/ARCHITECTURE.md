@@ -11,6 +11,7 @@
 | Developer OAuth client ownership, validation and management | `app/features/developer-apps/` |
 | Chapter directory, regional classification and chapter administration | `app/features/chapters/` |
 | Membership queries, atomic mutations, requests and chapter management | `app/features/memberships/` |
+| `DirectoryService` RPC: chapter members, lookup by email, user search, and the actor checks for each (`meet-directory.server.ts` adapts it to the old Meet-only RPC) | `app/features/directory/` |
 | User lookup and super-admin user management | `app/features/users/` |
 | Onboarding policy, skip cookie and chapter selection wizard | `app/features/onboarding/` |
 | Organizer-issued chapter invite links and invite acceptance | `app/features/invites/` |
