@@ -3,11 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type {
   DirectoryService as DirectoryServiceContract,
   FindUsersByEmailInput,
-  ListChapterMembersInput,
   ListDirectoryMembersInput,
-  ListRegisteredEmailsInput,
-  ListUserAvatarsByEmailsInput,
-  MeetDirectoryService as MeetDirectoryServiceContract,
   SearchDirectoryUsersInput,
 } from "@gdgjp/gdg-lib";
 import { createRequestHandler } from "react-router";
@@ -19,11 +15,6 @@ import {
   listDirectoryMembers,
   searchDirectoryUsers,
 } from "~/features/directory/directory.server";
-import {
-  listMeetChapterMembers,
-  listMeetRegisteredEmails,
-  listMeetUserAvatarsByEmails,
-} from "~/features/directory/meet-directory.server";
 import { seedClients } from "~/features/oauth/seed-clients.server";
 import { drainUnreadBody } from "~/lib/unread-body.server";
 
@@ -63,23 +54,6 @@ export class DirectoryService extends WorkerEntrypoint<Env> implements Directory
 
   searchUsers(input: SearchDirectoryUsersInput) {
     return searchDirectoryUsers(this.env.DB, input);
-  }
-}
-
-export class MeetDirectoryService
-  extends WorkerEntrypoint<Env>
-  implements MeetDirectoryServiceContract
-{
-  listChapterMembers(input: ListChapterMembersInput) {
-    return listMeetChapterMembers(this.env.DB, input);
-  }
-
-  listUserAvatarsByEmails(input: ListUserAvatarsByEmailsInput) {
-    return listMeetUserAvatarsByEmails(this.env.DB, input);
-  }
-
-  listRegisteredEmails(input: ListRegisteredEmailsInput) {
-    return listMeetRegisteredEmails(this.env.DB, input);
   }
 }
 

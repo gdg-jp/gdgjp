@@ -97,8 +97,7 @@ and the triggers refuse its tokens until `skipConsent` is set to 0.
 - Other Workers read users and members through the `DirectoryService` entrypoint
   (`features/directory/`, contract in `packages/gdg-lib/src/directory-rpc.ts`). Every method takes
   the acting user's `actorSub` and authorizes it against D1; never rely on the caller's check.
-  Return only the fields a method's purpose needs. `MeetDirectoryService` and `/api/users/search`
-  are superseded by it and have no callers left in this repository: do not add any.
+  Return only the fields a method's purpose needs.
 - `/authorize`, `/oauth/token`, `/userinfo`, `/api/cli/logout` and
   `/api/agents/google-workspace-token` are deprecated (`features/oauth/deprecated-endpoints.server.ts`).
   Do not extend them or add callers. To deprecate another path, mark its operation

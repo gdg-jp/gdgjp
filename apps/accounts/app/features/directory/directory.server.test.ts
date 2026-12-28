@@ -46,7 +46,11 @@ function directory() {
     all: async () => ({ results: raw.prepare(sql).all(...params) }),
   });
   const db = { prepare: (sql: string) => statement(sql) } as unknown as D1Database;
-  return { db, boundValues };
+  const insertUser = raw.prepare(`INSERT INTO "user" (id, name, email, image) VALUES (?, ?, ?, ?)`);
+  const addUsers = (users: { email: string; image: string | null }[]) => {
+    for (const { email, image } of users) insertUser.run(email, email, email, image);
+  };
+  return { db, boundValues, addUsers };
 }
 
 const brokenDb = {
@@ -143,6 +147,39 @@ describe("findDirectoryUsersByEmail", () => {
         { emailNormalized: "carol@example.com", image: null },
       ]),
     );
+  });
+
+  it("ignores dots in Gmail and Googlemail addresses only", async () => {
+    const { db, addUsers } = directory();
+    addUsers([
+      { email: "g.mail@googlemail.com", image: null },
+      { email: "first.last@example.com", image: null },
+    ]);
+    const result = await findDirectoryUsersByEmail(db, {
+      actorSub: "member",
+      emails: ["BOB@gmail.com", "gmail@googlemail.com", "firstlast@example.com"],
+    });
+    expect(result.ok && result.users.map((user) => user.emailNormalized).sort()).toEqual([
+      "bob@gmail.com",
+      "gmail@googlemail.com",
+    ]);
+  });
+
+  it.each([
+    "   ",
+    "http://example.com/a.png",
+    "javascript:alert(1)",
+    "data:image/png;base64,AAAA",
+    "https://user:pass@example.com/a.png",
+  ])("withholds the avatar URL %j", async (image) => {
+    const { db, addUsers } = directory();
+    addUsers([{ email: "avatar@example.com", image }]);
+    await expect(
+      findDirectoryUsersByEmail(db, { actorSub: "member", emails: ["avatar@example.com"] }),
+    ).resolves.toEqual({
+      ok: true,
+      users: [{ emailNormalized: "avatar@example.com", image: null }],
+    });
   });
 
   it("refuses an unknown actor and names invalid input", async () => {
