@@ -30,7 +30,7 @@ const ports = {
   deck: [6189, 4467],
   roulette: [6190],
   pr: [6191, 5298, 5299],
-  meet: [6193],
+  meet: [6173, 6193],
   "live-translate": [6195],
   qr: [6194],
   "design-system": [6016, 6017],
@@ -257,7 +257,7 @@ export async function runIsolatedE2E({ source, workspace, playwrightArgs = [] })
       );
       if (
         selected.some(({ manifest }) =>
-          ["tinyurl", "img", "scheduler", "sns"].includes(manifest.name.split("/").at(-1)),
+          ["tinyurl", "img", "scheduler", "sns", "meet"].includes(manifest.name.split("/").at(-1)),
         )
       )
         migrations.add("accounts");
