@@ -207,14 +207,14 @@ describe("developer client access", () => {
   it("rejects CLI tokens without the CLI scope", async () => {
     const { env } = testEnv({ cliToken: { userId: user.id, scopes: '["openid"]' } });
 
-    await expect(
-      listDeveloperClients(
-        env,
-        new Request("https://accounts.example", {
-          headers: { Authorization: "Bearer cli-access-token" },
-        }),
-      ),
-    ).rejects.toMatchObject({ status: 401 });
+    const refusal = await listDeveloperClients(
+      env,
+      new Request("https://accounts.example", {
+        headers: { Authorization: "Bearer cli-access-token" },
+      }),
+    ).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ status: 401 });
+    await expect((refusal as Response).json()).resolves.toEqual({ error: "invalid_token" });
     expect(authMocks.requireUser).not.toHaveBeenCalled();
   });
 });

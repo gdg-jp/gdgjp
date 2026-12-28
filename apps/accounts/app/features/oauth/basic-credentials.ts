@@ -4,7 +4,7 @@ export function parseBasicCredentials(header: string | null): BasicCredentials |
   if (!header?.startsWith("Basic ")) return null;
   let decoded: string;
   try {
-    decoded = atob(header.slice("Basic ".length).trim());
+    decoded = atob(header.slice("Basic ".length));
   } catch {
     return null;
   }
