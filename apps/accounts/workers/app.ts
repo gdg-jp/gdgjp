@@ -25,6 +25,7 @@ import {
   listMeetUserAvatarsByEmails,
 } from "~/features/directory/meet-directory.server";
 import { seedClients } from "~/features/oauth/seed-clients.server";
+import { drainUnreadBody } from "~/lib/unread-body.server";
 
 // Keep a static node:async_hooks import in the Worker entry so the isolate
 // loads AsyncLocalStorage outside any request I/O context.
@@ -89,6 +90,7 @@ export default {
     ctx.waitUntil(warmAuth(env));
     if (env.E2E_TEST_MODE === "true") await seedE2eClients(env);
     const response = await requestHandler(request, { cloudflare: { env, ctx } });
+    await drainUnreadBody(request);
     return reconcileSsoCookie(env, request, response).catch((error: unknown) => {
       console.warn("SSO cookie reconciliation failed", error);
       return response;
