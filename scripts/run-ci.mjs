@@ -658,7 +658,7 @@ export async function runConcurrentSteps(steps, options = {}, concurrency = 4) {
   const results = new Map();
   let failed = false;
   const resource = ([name]) =>
-    /^e2e:@gdgjp\/(?:accounts|tinyurl|img|scheduler|sns)$/.test(name) ? "accounts" : name;
+    /^e2e:@gdgjp\/(?:accounts|tinyurl|img|scheduler|sns|meet)$/.test(name) ? "accounts" : name;
   const resources = (step) =>
     step[0] === "e2e:ui"
       ? ["go", ...[...uiAppDirectories].map((app) => resource([`e2e:@gdgjp/${app}`]))]

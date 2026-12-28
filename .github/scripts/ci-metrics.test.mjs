@@ -188,7 +188,8 @@ const [directory, name] = process.argv.slice(2);
 if (process.env.MINIFLARE_REGISTRY_PATH !== process.env.WRANGLER_REGISTRY_PATH) process.exit(3);
 const mark = (name) => directory + "/" + name;
 if (name === "fail") process.exit(7);
-if (name === "accounts" || name === "tinyurl" || name === "sns") mkdirSync(mark("lock"));
+const ownsAccounts = ["accounts", "tinyurl", "sns", "meet"].includes(name);
+if (ownsAccounts) mkdirSync(mark("lock"));
 writeFileSync(mark(name + "-start"), "");
 writeFileSync(mark(name + "-registry"), process.env.MINIFLARE_REGISTRY_PATH);
 if (name === "accounts" || name === "wiki") {
@@ -207,7 +208,7 @@ if (name === "active") {
   }
 }
 await setTimeout(50);
-if (name === "accounts" || name === "tinyurl" || name === "sns") rmSync(mark("lock"), { recursive: true });
+if (ownsAccounts) rmSync(mark("lock"), { recursive: true });
 writeFileSync(mark(name + "-done"), "");
 `,
   );
@@ -219,11 +220,12 @@ writeFileSync(mark(name + "-done"), "");
     step("accounts"),
     step("tinyurl"),
     step("sns"),
+    step("meet"),
     step("wiki"),
   ]);
   assert.deepEqual(
     passed.map((metric) => metric.exitCode),
-    [0, 0, 0, 0],
+    [0, 0, 0, 0, 0],
   );
   const registries = ["accounts", "tinyurl", "wiki"].map((name) =>
     readFileSync(join(cwd, `${name}-registry`), "utf8"),
