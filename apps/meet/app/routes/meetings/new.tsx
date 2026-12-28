@@ -1,7 +1,7 @@
 import { Alert, Icons, PageHeader, Stack, Link as UiLink } from "@gdgjp/design-system";
 import { Link as RouterLink, redirect } from "react-router";
 import { requireUserWithChapter } from "~/features/auth/access.server";
-import type { ChapterSummary } from "~/features/directory/directory";
+import type { ChapterOption } from "~/features/directory/directory";
 import { fetchChaptersDirectory } from "~/features/directory/directory.server";
 import { getGoogleConnectionSummary } from "~/features/google/oauth.server";
 import { MeetingForm } from "~/features/meetings/components/MeetingForm";
@@ -20,13 +20,11 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   const [googleConnection, directoryChapters] = await Promise.all([
     getGoogleConnectionSummary(env.DB),
-    fetchChaptersDirectory(env).catch((): ChapterSummary[] =>
+    fetchChaptersDirectory(env).catch((): ChapterOption[] =>
       chapters.map((c) => ({
         id: c.chapterId,
         slug: c.chapterSlug,
         name: c.chapterSlug,
-        kind: "",
-        region: "",
       })),
     ),
   ]);

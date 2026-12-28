@@ -1,15 +1,17 @@
-import type {
-  AuthUser,
-  ListChapterMembersInput,
-  ListRegisteredEmailsInput,
-  ListUserAvatarsByEmailsInput,
-  MeetDirectoryMember,
-  MeetDirectoryService,
-  MeetRpcResult,
-  MeetUserAvatar,
+import {
+  type AuthUser,
+  type DirectoryChapter,
+  type ListChapterMembersInput,
+  type ListRegisteredEmailsInput,
+  type ListUserAvatarsByEmailsInput,
+  type MeetDirectoryMember,
+  type MeetDirectoryService,
+  type MeetRpcResult,
+  type MeetUserAvatar,
+  fetchChapterDirectory,
 } from "@gdgjp/gdg-lib";
 import { normalizeEmail } from "~/features/google/email";
-import { type ChapterSummary, sanitizeAvatarUrl } from "./directory";
+import { sanitizeAvatarUrl } from "./directory";
 
 const SQL_EMAIL_CHUNK_SIZE = 50;
 const RPC_EMAIL_CHUNK_SIZE = 200;
@@ -38,50 +40,15 @@ async function resolveAccountsUserId(env: Env, localUserId: string): Promise<str
   return row.oidc_subject;
 }
 
-export async function fetchChaptersDirectory(env: Env): Promise<ChapterSummary[]> {
-  const url = new URL("/api/chapters/directory", env.ACCOUNTS_URL).toString();
-  const response = await env.ACCOUNTS.fetch(url);
-  if (!response.ok) {
+export async function fetchChaptersDirectory(env: Env): Promise<DirectoryChapter[]> {
+  try {
+    return await fetchChapterDirectory(env);
+  } catch (error) {
     throw new DirectoryError(
       "chapters_fetch_failed",
-      `チャプター一覧の取得に失敗しました (HTTP ${response.status})`,
+      `チャプター一覧の取得に失敗しました (${error instanceof Error ? error.message : String(error)})`,
     );
   }
-
-  let data: { chapters?: unknown };
-  try {
-    data = (await response.json()) as { chapters?: unknown };
-  } catch {
-    throw new DirectoryError(
-      "invalid_chapters_response",
-      "チャプター一覧の JSON 解析に失敗しました",
-    );
-  }
-
-  if (!data || !Array.isArray(data.chapters)) {
-    throw new DirectoryError(
-      "invalid_chapters_response",
-      "チャプター一覧のレスポンス形式が不正です",
-    );
-  }
-
-  return data.chapters.map((raw) => {
-    if (!raw || typeof raw !== "object") {
-      throw new DirectoryError("invalid_chapters_response", "チャプター要素の形式が不正です");
-    }
-    const item = raw as Record<string, unknown>;
-    const id = Number(item.id);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-      throw new DirectoryError("invalid_chapters_response", "チャプター ID の形式が不正です");
-    }
-    return {
-      id,
-      slug: String(item.slug ?? ""),
-      name: String(item.name ?? ""),
-      kind: String(item.kind ?? ""),
-      region: String(item.region ?? ""),
-    };
-  });
 }
 
 export async function fetchChapterMembers(

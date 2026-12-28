@@ -6,7 +6,7 @@ import {
   type UserChapter,
   fetchChaptersForUser,
 } from "~/features/auth/chapter.server";
-import type { ChapterSummary } from "~/features/directory/directory";
+import type { ChapterOption } from "~/features/directory/directory";
 import { fetchChaptersDirectory } from "~/features/directory/directory.server";
 import { getGoogleConnectionSummary } from "~/features/google/oauth.server";
 import { requireMeetingEditAccess } from "~/features/meetings/access.server";
@@ -36,7 +36,7 @@ export async function loader({ request, params, context }: Route.LoaderArgs) {
   const { user, meeting } = await requireMeetingEditAccess(env, request, meetingId);
   const [googleConnection, directoryChapters, sources] = await Promise.all([
     getGoogleConnectionSummary(env.DB),
-    fetchChaptersDirectory(env).catch((): ChapterSummary[] => []),
+    fetchChaptersDirectory(env).catch((): ChapterOption[] => []),
     listMeetingInviteSources(env.DB, meetingId),
   ]);
 

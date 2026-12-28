@@ -1,6 +1,8 @@
 import { CHAPTERS_CLAIM, CLIENT_CLAIM, IS_ADMIN_CLAIM } from "./claims";
 import type { AuthUser, ChapterRole, UserChapter } from "./index";
 
+const ACCOUNTS_TIMEOUT_MS = 10_000;
+
 export type BearerClient = { id: string; firstParty: boolean };
 
 export type BearerIdentity = {
@@ -13,12 +15,8 @@ export async function getBearerIdentity(
   request: Request,
   accountsUrl: string,
 ): Promise<BearerIdentity | null> {
-  const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) return null;
-  const response = await fetch(new URL("/api/auth/oauth2/userinfo", accountsUrl), {
-    headers: { authorization },
-  });
-  if (!response.ok) return null;
+  const response = await fetchWithBearer(request, accountsUrl, "/api/auth/oauth2/userinfo");
+  if (!response) return null;
   const value = (await response.json()) as Record<string, unknown>;
   if (typeof value.sub !== "string" || !value.sub) return null;
 
@@ -42,6 +40,37 @@ export async function getBearerIdentity(
   };
 }
 
+async function fetchWithBearer(
+  request: Request,
+  accountsUrl: string,
+  path: string,
+): Promise<Response | null> {
+  const authorization = request.headers.get("authorization");
+  if (!authorization?.startsWith("Bearer ")) return null;
+  let response: Response;
+  try {
+    response = await fetch(new URL(path, accountsUrl), {
+      headers: { authorization },
+      signal: AbortSignal.timeout(ACCOUNTS_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error(`Accounts ${path} request failed`, error);
+    throw accountsUnavailable();
+  }
+  if (response.status >= 500 || response.status === 429) {
+    console.error(`Accounts ${path} returned ${response.status}`);
+    throw accountsUnavailable();
+  }
+  return response.ok ? response : null;
+}
+
+function accountsUnavailable(): Response {
+  return Response.json(
+    { error: "accounts_unavailable" },
+    { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
+  );
+}
+
 function parseClient(value: unknown): BearerClient | null {
   if (!value) return null;
   const client = value as Record<string, unknown>;
@@ -54,12 +83,8 @@ export async function getCliIdentity(
   request: Request,
   accountsUrl: string,
 ): Promise<BearerIdentity | null> {
-  const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) return null;
-  const response = await fetch(new URL("/api/cli/v1/identity", accountsUrl), {
-    headers: { authorization },
-  });
-  if (!response.ok) return null;
+  const response = await fetchWithBearer(request, accountsUrl, "/api/cli/v1/identity");
+  if (!response) return null;
 
   const value = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!value || typeof value !== "object") return null;
