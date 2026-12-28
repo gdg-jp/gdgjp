@@ -1,4 +1,3 @@
-import type { MeetActor } from "@gdgjp/gdg-lib";
 import { DirectoryError } from "~/features/directory/directory.server";
 import { attendeeUpdates, insertEvent } from "~/features/google/calendar.server";
 import type { GoogleFetch } from "~/features/google/client.server";
@@ -24,7 +23,7 @@ import {
   trimTrailingSlash,
 } from "./invite-resolution.server";
 import { MAX_COHOSTS, MAX_INVITEES, resolveInvitees } from "./invitees";
-import type { InviteePreviewCounts } from "./meeting";
+import type { InviteePreviewCounts, MeetActor } from "./meeting";
 import {
   insertCreatingMeeting,
   markMeetingActive,

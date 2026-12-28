@@ -1,3 +1,7 @@
+import type { AuthUser, UserChapter } from "@gdgjp/gdg-lib";
+
+export type MeetActor = { user: AuthUser; chapters: UserChapter[] };
+
 export type MeetingStatus = "creating" | "active" | "failed" | "canceled";
 
 export type MeetingAccessType = "RESTRICTED" | "TRUSTED" | "OPEN";

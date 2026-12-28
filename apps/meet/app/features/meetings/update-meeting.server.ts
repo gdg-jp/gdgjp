@@ -1,4 +1,4 @@
-import type { MeetActor, MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { DirectoryMember } from "@gdgjp/gdg-lib";
 import { DirectoryError } from "~/features/directory/directory.server";
 import {
   type CalendarEventBody,
@@ -33,7 +33,12 @@ import {
   trimTrailingSlash,
 } from "./invite-resolution.server";
 import { type InviteSourceInput, type ResolvedInvitee, resolveInvitees } from "./invitees";
-import type { MeetingInviteSourceRecord, MeetingInviteeRecord, MeetingRecord } from "./meeting";
+import type {
+  MeetActor,
+  MeetingInviteSourceRecord,
+  MeetingInviteeRecord,
+  MeetingRecord,
+} from "./meeting";
 import {
   replaceMeetingInviteSourcesAndInvitees,
   replaceMeetingInvitees,
@@ -131,7 +136,7 @@ export async function updateMeeting(
   let inviteesChanged = false;
 
   if (sourcesChanged) {
-    let chapterMembers: MeetDirectoryMember[];
+    let chapterMembers: DirectoryMember[];
     try {
       chapterMembers = await fetchMembersForSources(env, actor, parsed.data.sources);
     } catch (error) {
@@ -305,7 +310,7 @@ export async function resyncMeetingInvitees(
     role: s.role,
   }));
 
-  let chapterMembers: MeetDirectoryMember[];
+  let chapterMembers: DirectoryMember[];
   try {
     chapterMembers = await fetchMembersForSources(env, actor, sourceInputs);
   } catch (error) {

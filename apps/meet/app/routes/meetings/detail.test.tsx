@@ -259,7 +259,7 @@ describe("meetings/detail loader", () => {
         fetch: async () => Response.json({ chapters: [{ id: 1, name: "GDG Tokyo" }] }),
       },
       ACCOUNTS_DIRECTORY: {
-        listUserAvatars: async () => ({}),
+        findUsersByEmail: async () => ({ ok: true, users: [] }),
       },
     } as unknown as Env;
 
