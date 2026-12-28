@@ -1,9 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import type { ChapterRole, MeetActor } from "@gdgjp/gdg-lib";
 import { describe, expect, it } from "vitest";
+import { MAX_DIRECTORY_CHAPTER_IDS, MAX_DIRECTORY_EMAILS } from "./directory.server";
 import {
-  MAX_MEET_AVATAR_EMAILS,
-  MAX_MEET_DIRECTORY_CHAPTER_IDS,
   listMeetChapterMembers,
   listMeetRegisteredEmails,
   listMeetUserAvatarsByEmails,
@@ -237,14 +236,14 @@ describe("listMeetChapterMembers", () => {
     expect(executedSql[0]).toContain("SELECT 1 FROM memberships");
   });
 
-  it("rejects chapterIds exceeding MAX_MEET_DIRECTORY_CHAPTER_IDS (50)", async () => {
+  it("rejects chapterIds exceeding MAX_DIRECTORY_CHAPTER_IDS (50)", async () => {
     const { db } = createDb();
     const actor = makeActor("u-org-a");
     const overLimit = Array.from(
-      { length: MAX_MEET_DIRECTORY_CHAPTER_IDS + 1 },
+      { length: MAX_DIRECTORY_CHAPTER_IDS + 1 },
       (_, index) => index + 1,
     );
-    const atLimit = Array.from({ length: MAX_MEET_DIRECTORY_CHAPTER_IDS }, (_, index) => index + 1);
+    const atLimit = Array.from({ length: MAX_DIRECTORY_CHAPTER_IDS }, (_, index) => index + 1);
 
     expect(await listMeetChapterMembers(db, { actor, chapterIds: overLimit })).toEqual({
       ok: false,
@@ -435,7 +434,7 @@ describe("listMeetUserAvatarsByEmails", () => {
     expect(executedSql[0]).toContain('SELECT 1 FROM "user" WHERE id = ? LIMIT 1');
   });
 
-  it("rejects invalid emails inputs and requests exceeding MAX_MEET_AVATAR_EMAILS", async () => {
+  it("rejects invalid emails inputs and requests exceeding MAX_DIRECTORY_EMAILS", async () => {
     const { db } = createDb();
 
     expect(
@@ -453,7 +452,7 @@ describe("listMeetUserAvatarsByEmails", () => {
     ).toEqual({ ok: false, code: "invalid_emails" });
 
     const overLimit = Array.from(
-      { length: MAX_MEET_AVATAR_EMAILS + 1 },
+      { length: MAX_DIRECTORY_EMAILS + 1 },
       (_, idx) => `u${idx}@example.com`,
     );
     expect(

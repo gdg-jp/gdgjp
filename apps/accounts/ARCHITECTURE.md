@@ -11,6 +11,7 @@
 | Developer OAuth client ownership, validation and management | `app/features/developer-apps/` |
 | Chapter directory, regional classification and chapter administration | `app/features/chapters/` |
 | Membership queries, atomic mutations, requests and chapter management | `app/features/memberships/` |
+| `DirectoryService` RPC: chapter members, lookup by email, user search, and the actor checks for each (`meet-directory.server.ts` adapts it to the old Meet-only RPC) | `app/features/directory/` |
 | User lookup and super-admin user management | `app/features/users/` |
 | Onboarding policy, skip cookie and chapter selection wizard | `app/features/onboarding/` |
 | Organizer-issued chapter invite links and invite acceptance | `app/features/invites/` |
@@ -18,7 +19,7 @@
 | Membership email notifications | `app/features/notifications/` |
 | Independent Google Workspace OAuth linking, encryption and token vending | `app/features/google-workspace/` |
 | Shared crypto, typed request/data boundaries and localization | `app/lib/` |
-| Worker fetch boundary and initial trusted-client setup | `workers/app.ts` |
+| Worker fetch boundary and initial trusted-client setup; it reads any request body the route left unread before answering (`app/lib/unread-body.server.ts`), because under `wrangler dev` the next request could otherwise hang | `workers/app.ts` |
 | Database evolution | `migrations/` (`schema.sql` is generated) |
 
 - Frontend code has three categories: reusable domain-free primitives in `app/components/`, domain widgets in `app/features/<domain>/components/`, and composed screens directly in `app/routes/<domain>/`. Shared application layouts live in `app/layouts/`.

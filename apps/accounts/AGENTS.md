@@ -94,6 +94,11 @@ and the triggers refuse its tokens until `skipConsent` is set to 0.
   existing endpoint or claim already carries it.
 - Add HTTP endpoints for other services under `/api/<resource>/v<n>/` and describe them in
   `openapi/`. Use the standard OAuth endpoint when one exists.
+- Other Workers read users and members through the `DirectoryService` entrypoint
+  (`features/directory/`, contract in `packages/gdg-lib/src/directory-rpc.ts`). Every method takes
+  the acting user's `actorSub` and authorizes it against D1; never rely on the caller's check.
+  Return only the fields a method's purpose needs. `MeetDirectoryService` and `/api/users/search`
+  are superseded by it: do not add callers.
 - `/authorize`, `/oauth/token`, `/userinfo`, `/api/cli/logout` and
   `/api/agents/google-workspace-token` are deprecated (`features/oauth/deprecated-endpoints.server.ts`).
   Do not extend them or add callers. To deprecate another path, mark its operation
