@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_DRAINED_BYTES, drainUnreadBody } from "./unread-body.server";
+import { drainUnreadBody } from "./unread-body.server";
 
 function streamedRequest(source: UnderlyingDefaultSource<Uint8Array>): Request {
   return new Request("https://accounts.example/api", {
@@ -39,16 +39,10 @@ describe("drainUnreadBody", () => {
     expect(observed).toEqual({ sent: 3, closed: true, cancelled: false });
   });
 
-  it("reads a body of exactly the limit to its end", async () => {
-    const { request, observed } = chunkedRequest(MAX_DRAINED_BYTES / 4, 4);
+  it("reads a large body to its end instead of cancelling it", async () => {
+    const { request, observed } = chunkedRequest(1024 * 1024, 20);
     await drainUnreadBody(request);
-    expect(observed).toEqual({ sent: 4, closed: true, cancelled: false });
-  });
-
-  it("stops reading and cancels a body over the limit", async () => {
-    const { request, observed } = chunkedRequest(MAX_DRAINED_BYTES / 4, 100);
-    await drainUnreadBody(request);
-    expect(observed).toEqual({ sent: 5, closed: false, cancelled: true });
+    expect(observed).toEqual({ sent: 20, closed: true, cancelled: false });
   });
 
   it("leaves requests without a body, or with a consumed or locked one, alone", async () => {

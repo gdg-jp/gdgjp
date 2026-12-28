@@ -60,6 +60,7 @@ describe("accounts architecture", () => {
       "lib/i18n/resources.ts",
       "lib/route-args.ts",
       "lib/route-data.ts",
+      "lib/unread-body.server.ts",
     ]);
   });
 
