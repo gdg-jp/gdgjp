@@ -16,6 +16,10 @@ import {
   listMeetUserAvatarsByEmails,
 } from "~/features/memberships/meet-directory.server";
 import { seedClients } from "~/features/oauth/seed-clients.server";
+import {
+  type ListUserAvatarsByIdsInput,
+  listUserAvatarsByIds,
+} from "~/features/users/avatars.server";
 
 // Keep a static node:async_hooks import in the Worker entry so the isolate
 // loads AsyncLocalStorage outside any request I/O context.
@@ -56,6 +60,12 @@ export class MeetDirectoryService
 
   listRegisteredEmails(input: ListRegisteredEmailsInput) {
     return listMeetRegisteredEmails(this.env.DB, input);
+  }
+}
+
+export class UserAvatarService extends WorkerEntrypoint<Env> {
+  listUserAvatarsByIds(input: ListUserAvatarsByIdsInput) {
+    return listUserAvatarsByIds(this.env.DB, input);
   }
 }
 
