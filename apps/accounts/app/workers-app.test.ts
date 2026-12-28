@@ -52,3 +52,17 @@ describe("accounts worker E2E authorization handling", () => {
     expect(mocks.requestHandler).toHaveBeenCalledWith(request, expect.any(Object));
   });
 });
+
+describe("accounts worker request bodies", () => {
+  it("reads a body the route ignored before it answers", async () => {
+    mocks.requestHandler.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const request = new Request("http://localhost:5173/api/rp/v1/session", {
+      method: "POST",
+      body: "ignored by the route",
+    });
+    const response = await worker.fetch(request as never, {} as never, context() as never);
+
+    expect(response.status).toBe(401);
+    expect(request.bodyUsed).toBe(true);
+  });
+});
