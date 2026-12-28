@@ -22,6 +22,7 @@ describe("markDeprecated", () => {
     expect(marked.status).toBe(302);
     expect(marked.headers.get("Location")).toBe("/next");
     expect(marked.headers.getSetCookie()).toEqual(["a=1", "b=2"]);
+    expect(marked.headers.get("Deprecation")).toBe(`@${Date.parse("2026-12-28") / 1000}`);
     expect(marked.headers.get("Link")).toBe(
       '</api/auth/oauth2/authorize>; rel="successor-version"',
     );

@@ -12,7 +12,7 @@ export async function findAccessToken(
   authorization: string | null,
   clientId: string,
 ): Promise<AccessTokenGrant | null> {
-  const token = /^Bearer ([^\s]+)$/i.exec(authorization ?? "")?.[1];
+  const token = authorization?.match(/^Bearer ([^\s]+)$/i)?.[1];
   if (!token) return null;
   const row = await db
     .prepare(
