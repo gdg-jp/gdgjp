@@ -1,0 +1,22 @@
+post:
+  operationId: vendGoogleWorkspaceToken
+  summary: Exchange a linked user's Google Workspace connection for a short-lived access token
+  description: Only the pre-registered gdgagent-svc identity's gdg-cli token is allowed.
+  security: [{ bearerAuth: [] }]
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema: { $ref: ../components/schemas/index.yaml#/GoogleWorkspaceTokenRequest }
+  responses:
+    '200':
+      description: Short-lived Google access token
+      content:
+        application/json:
+          schema: { $ref: ../components/schemas/index.yaml#/GoogleWorkspaceToken }
+    '400': { $ref: ../components/responses/index.yaml#/BadRequest }
+    '401': { $ref: ../components/responses/index.yaml#/Unauthorized }
+    '403': { $ref: ../components/responses/index.yaml#/Failure }
+    '404': { $ref: ../components/responses/index.yaml#/Failure }
+    '429': { $ref: ../components/responses/index.yaml#/Failure }
+    '502': { $ref: ../components/responses/index.yaml#/Failure }

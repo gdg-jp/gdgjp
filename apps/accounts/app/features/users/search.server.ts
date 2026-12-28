@@ -1,24 +1,12 @@
-import { sha256Base64Url } from "~/lib/crypto.server";
+import { findAccessToken } from "~/features/oauth/access-token.server";
 import type { RouteRequestArgs } from "~/lib/route-args";
 
-type AccessTokenRow = { userId: string };
 type UserRow = { id: string; name: string; email: string; image: string | null };
 
 export async function searchAccountUsers({ request, context }: RouteRequestArgs) {
-  const token = bearerToken(request);
-  if (!token) return unauthorized();
-
   const { env } = context.cloudflare;
-  const tokenHash = await sha256Base64Url(token);
-  const accessToken = await env.DB.prepare(
-    `SELECT userId
-     FROM oauthAccessToken
-     WHERE token = ? AND clientId = ? AND expiresAt > ? AND userId IS NOT NULL
-     LIMIT 1`,
-  )
-    .bind(tokenHash, env.SNS_CLIENT_ID, new Date().toISOString())
-    .first<AccessTokenRow>();
-  if (!accessToken) return unauthorized();
+  const authorization = request.headers.get("Authorization");
+  if (!(await findAccessToken(env.DB, authorization, env.SNS_CLIENT_ID))) return unauthorized();
 
   const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 120) ?? "";
   if (!query) return Response.json({ users: [] });
@@ -35,10 +23,6 @@ export async function searchAccountUsers({ request, context }: RouteRequestArgs)
     .all<UserRow>();
 
   return Response.json({ users: result.results });
-}
-
-function bearerToken(request: Request): string | null {
-  return /^Bearer ([^\s]+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1] ?? null;
 }
 
 function unauthorized(): Response {

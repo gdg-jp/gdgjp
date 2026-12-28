@@ -1,8 +1,8 @@
 {
-  "syncedCommit": "fbded48853727b995a1ebbfae962eb1facf34a7d",
+  "syncedCommit": "de1b78d9cc042130f2b5ea6cb638e67c26057f10",
   "bounds": "2 chapters, 2 users, 2 developer clients, 3 tokens, 2 overlapping developer-console requests; every trace of up to 14 states",
   "sources": {
-    "apps/accounts/app/features/developer-apps/oauth-clients.server.ts": "d302898e5c59b0b1ddb6e7642b7f03a6ac0e36ec9fe4247c5316041aa0dec04a",
+    "apps/accounts/app/features/developer-apps/oauth-clients.server.ts": "a813f2e8bfb84f8bf653533c85d46710a0a9b0bed8257d5585420c741cdf5575",
     "apps/accounts/migrations/0014_disable_owned_clients_without_membership.sql": "de45e36c65b5a820b5630bacac2e0f9ecaa8bf8cd15a9aff498dbe9cc4a89528",
     "apps/accounts/migrations/0025_developer_client_grants_outlive_sessions.sql": "211ad93834dfc485fcce87642bd26a655c9f22161d55504485d972b279cf43b6",
     "apps/accounts/migrations/0026_developer_client_revocation_holds_for_late_writes.sql": "5a4f657a867644a189fea79727999d8c28f1cc5801c2e61e0d0882485b17f75d"

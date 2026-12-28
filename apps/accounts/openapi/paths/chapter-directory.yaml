@@ -1,6 +1,7 @@
 get:
   operationId: listChapterDirectory
   summary: List public chapter metadata
+  description: Public. Chapter IDs are decimal strings here and integers everywhere else.
   parameters:
     - $ref: ../components/parameters/index.yaml#/ChapterQuery
   responses:

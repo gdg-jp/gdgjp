@@ -3,9 +3,12 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
+import { parse as parseYaml } from "yaml";
 
 const CONFIG_PATH = "scripts/app-conventions.json";
 const SOURCE_PATTERN = /\.[cm]?[jt]sx?$/;
+const CALLER_PATTERN = /\.(?:[cm]?[jt]sx?|go)$/;
+const ACCOUNTS_TEXT = /accounts|idp|issuer/i;
 const TEST_PATTERN = /\.test\.[cm]?[jt]sx?$/;
 const SPEC_PATTERN = /\.spec\.[cm]?[jt]sx?$/;
 const IGNORED_DIRECTORIES = new Set([
@@ -435,6 +438,63 @@ function checkGdgLibRuntime(root, report) {
   }
 }
 
+function resolveReference(file, node) {
+  if (typeof node?.$ref !== "string") return node;
+  const [target, pointer = ""] = node.$ref.split("#");
+  return pointer
+    .split("/")
+    .filter(Boolean)
+    .reduce((value, key) => value?.[key], parseYaml(read(join(file, "..", target))));
+}
+
+function deprecatedAccountsEndpoints(root) {
+  const file = join(root, "apps/accounts/openapi/openapi.yaml");
+  if (!existsSync(file)) return [];
+  return Object.entries(parseYaml(read(file)).paths ?? {}).flatMap(([path, node]) => {
+    const operation = Object.values(resolveReference(file, node) ?? {}).find(
+      (candidate) => candidate?.deprecated === true,
+    );
+    return operation
+      ? [
+          {
+            path,
+            replacement: operation.description,
+            ambiguous: !path.startsWith("/api/"),
+            pattern: new RegExp(
+              `(?:["'\`})]|://[^/\\s"'\`]+)${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w./-])`,
+            ),
+          },
+        ]
+      : [];
+  });
+}
+
+function checkDeprecatedAccountsEndpoints(root, report) {
+  const endpoints = deprecatedAccountsEndpoints(root);
+  const excluded = [...submodules(root), join(root, "apps/accounts")];
+  for (const group of ["apps", "packages"]) {
+    walk(join(root, group), (path, name) => {
+      if (!CALLER_PATTERN.test(name) || excluded.some((dir) => path.startsWith(`${dir}${sep}`)))
+        return;
+      const file = relative(root, path).split(sep).join("/");
+      if (isTestPath(file) || /_test\.go$|\.gen\.go$/.test(file)) return;
+      const lines = read(path).split("\n");
+      for (const endpoint of endpoints) {
+        const called = lines.some(
+          (line) =>
+            endpoint.pattern.test(line) && (!endpoint.ambiguous || ACCOUNTS_TEXT.test(line)),
+        );
+        if (called) {
+          report(
+            `accounts-deprecated:${file}:${endpoint.path}`,
+            `${file}: calls the deprecated Accounts endpoint ${endpoint.path}. ${endpoint.replacement}`,
+          );
+        }
+      }
+    });
+  }
+}
+
 function checkBindingAccess(root, app, report) {
   for (const path of sourceFiles(join(app.directory, "app"))) {
     if (TEST_PATTERN.test(path)) continue;
@@ -478,6 +538,7 @@ export async function checkAppConventions(root) {
   checkDevPorts(apps, report);
   checkTestPlacement(root, join(root, "packages/gdg-lib"), report);
   checkGdgLibRuntime(root, report);
+  checkDeprecatedAccountsEndpoints(root, report);
   for (const id of baseline) {
     if (!seen.has(id)) {
       errors.push(

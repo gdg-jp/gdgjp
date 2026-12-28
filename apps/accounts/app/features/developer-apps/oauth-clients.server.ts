@@ -1,5 +1,5 @@
-import { CHAPTERS_SCOPE, requireUser, trustedOAuthClientIds } from "~/features/auth/auth.server";
-import { requireCliTokenUser } from "~/features/oauth/cli-token.server";
+import { CHAPTERS_SCOPE, requireUser } from "~/features/auth/auth.server";
+import { findCliToken } from "~/features/oauth/cli-token.server";
 import { randomToken, sha256Base64Url } from "~/lib/crypto.server";
 
 export const DEVELOPER_CLIENT_SCOPES = [
@@ -81,10 +81,16 @@ const MAX_URIS_PER_KIND = 10;
 export async function requireDeveloperAccess(env: Env, request: Request): Promise<{ id: string }> {
   const authorization = request.headers.get("Authorization");
   const user = authorization
-    ? await requireCliTokenUser(env, authorization)
+    ? await requireCliUser(env, authorization)
     : await requireUser(env, request);
   if (!(await hasActiveMembership(env.DB, user.id))) throw forbidden();
   return user;
+}
+
+async function requireCliUser(env: Env, authorization: string): Promise<{ id: string }> {
+  const grant = await findCliToken(env, authorization);
+  if (!grant) throw Response.json({ error: "invalid_token" }, { status: 401 });
+  return { id: grant.userId };
 }
 
 async function hasActiveMembership(db: D1Database, userId: string): Promise<boolean> {
@@ -322,7 +328,6 @@ async function requireOwnedClient(
   userId: string,
   clientId: string,
 ): Promise<DeveloperClientRow> {
-  if (trustedClientIds(env).has(clientId)) throw notFound();
   const row = await env.DB.prepare(`${developerClientColumns()} WHERE clientId = ? AND userId = ?`)
     .bind(clientId, userId)
     .first<DeveloperClientRow>();
@@ -386,10 +391,6 @@ function parseStringArray(value: string | null): string[] {
   } catch {
     return [];
   }
-}
-
-function trustedClientIds(env: Env): Set<string> {
-  return new Set<string>(trustedOAuthClientIds(env));
 }
 
 function forbidden(): Response {

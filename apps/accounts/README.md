@@ -20,7 +20,9 @@ Discovery and protocol endpoints:
 | `/api/auth/oauth2/authorize`, `/api/auth/oauth2/token`, `/api/auth/oauth2/userinfo` | Core OAuth/OIDC endpoints |
 | `/api/auth/jwks` | RS256 JWKS (rotated monthly, 30-day grace period) |
 | `/api/auth/oauth2/end-session` | RP-Initiated Logout |
-| `/authorize`, `/oauth/token`, `/userinfo`, `/oauth/consent` | Legacy-path compatibility routes kept alive across the provider cutover |
+| `/api/auth/oauth2/revoke` | RFC 7009 token revocation (`gdg logout`) |
+| `/oauth/consent` | Consent page for developer-owned clients |
+| `/authorize`, `/oauth/token`, `/userinfo`, `/api/cli/logout`, `/api/agents/google-workspace-token` | **Deprecated.** Kept for existing callers only; see [Deprecated endpoints](#deprecated-endpoints) |
 | `/device` | RFC 8628 device authorization grant (used by the `gdg` CLI) |
 
 Only `authorization_code` and `refresh_token` grants are enabled (plus the device grant, handled
@@ -50,7 +52,22 @@ Beyond the IdP role, this app also owns:
   `admin/users`, `admin/requests` routes.
 - **Google Workspace linking** — an incremental-consent OAuth flow independent of Better Auth
   (`app/features/google-workspace/google-workspace.server.ts`) that stores encrypted Workspace refresh tokens and vends
-  short-lived tokens to the `agents` service via `api/agents/google-workspace-token`.
+  short-lived tokens to the `agents` service via `api/google-workspace/v1/token`.
+
+## Deprecated endpoints
+
+Do not add callers of these paths. Each answers as before, plus a `Deprecation` header and a
+`Link` header that names its successor, and logs `Deprecated Accounts endpoint called` with the
+client ID and user agent. They have no removal date yet.
+
+| Deprecated | Use instead |
+| --- | --- |
+| `/authorize`, `/oauth/token`, `/userinfo` | The endpoints from OIDC discovery (`/api/auth/oauth2/*`) |
+| `/api/cli/logout` | `/api/auth/oauth2/revoke` with the refresh token |
+| `/api/agents/google-workspace-token` | `/api/google-workspace/v1/token` |
+
+`openapi/openapi.yaml` marks them `deprecated: true`; `pnpm check:apps` rejects new callers in
+this repository, and the generated CLI client omits them.
 
 ## Directory structure
 

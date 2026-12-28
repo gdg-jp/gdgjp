@@ -8,7 +8,6 @@ vi.mock("~/features/auth/auth.server", () => ({
   CHAPTERS_SCOPE: "https://gdgs.jp/scopes/chapters",
   CLI_SCOPE: "https://gdgs.jp/scopes/cli",
   requireUser: authMocks.requireUser,
-  trustedOAuthClientIds: () => [],
 }));
 
 import {

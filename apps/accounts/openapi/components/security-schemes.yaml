@@ -5,3 +5,7 @@ cookieAuth:
   type: apiKey
   in: cookie
   name: gdgjp-accounts.session_token
+clientBasic:
+  type: http
+  scheme: basic
+  description: OAuth client ID and secret, each form-urlencoded (RFC 6749 section 2.3.1).

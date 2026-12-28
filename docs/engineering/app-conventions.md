@@ -28,6 +28,10 @@ The checker enforces these rules for every application in `apps/` outside Git su
   and actions read `context.cloudflare.env`.
 - **gdg-lib runtime.** `packages/gdg-lib/src` runtime code imports no `node:` module, and
   only tests import `@gdgjp/gdg-lib/testing/*`.
+- **Deprecated Accounts endpoints.** Application and package code, including the Go CLI, does not
+  call a path whose operation in `apps/accounts/openapi/openapi.yaml` is `deprecated: true`.
+  Paths that other services also use, such as `/authorize`, count only on a line that names
+  Accounts, the IdP, or the issuer. Tests and generated Go code are not checked.
 
 `scripts/app-conventions.json` holds a shrink-only `baseline` of violation IDs that existed
 when a rule arrived. Fix the cause instead of adding an entry; the checker fails when an

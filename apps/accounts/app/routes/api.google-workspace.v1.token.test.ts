@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const oauthClientsMock = vi.hoisted(() => ({ requireCliTokenUser: vi.fn() }));
+const cliTokenMock = vi.hoisted(() => ({ findCliToken: vi.fn() }));
 vi.mock("~/features/oauth/cli-token.server", () => ({
-  requireCliTokenUser: oauthClientsMock.requireCliTokenUser,
+  findCliToken: cliTokenMock.findCliToken,
 }));
 
 const workspaceMock = vi.hoisted(() => ({ refreshWorkspaceAccessToken: vi.fn() }));
@@ -17,7 +17,7 @@ import {
   revokeWorkspaceConnection,
   upsertWorkspaceConnection,
 } from "~/features/google-workspace/google-workspace.server";
-import { action } from "./api.agents.google-workspace-token";
+import { action } from "./api.google-workspace.v1.token";
 
 const SERVICE_ACCOUNT_ID = "gdgagent-svc-user-id";
 const TARGET_USER_ID = "target-user";
@@ -122,7 +122,7 @@ function fakeDb() {
 }
 
 function tokenRequest(body: unknown, authorization = "Bearer valid-token") {
-  return new Request("https://accounts.example/api/agents/google-workspace-token", {
+  return new Request("https://accounts.example/api/google-workspace/v1/token", {
     method: "POST",
     headers: { Authorization: authorization, "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -130,15 +130,16 @@ function tokenRequest(body: unknown, authorization = "Bearer valid-token") {
 }
 
 beforeEach(() => {
-  oauthClientsMock.requireCliTokenUser.mockReset();
+  cliTokenMock.findCliToken.mockReset();
   workspaceMock.refreshWorkspaceAccessToken.mockReset();
 });
 
-describe("api/agents/google-workspace-token", () => {
+describe("api/google-workspace/v1/token", () => {
   it("rejects a caller with no Authorization header", async () => {
+    cliTokenMock.findCliToken.mockResolvedValue(null);
     const { db } = fakeDb();
     const response = await action({
-      request: new Request("https://accounts.example/api/agents/google-workspace-token", {
+      request: new Request("https://accounts.example/api/google-workspace/v1/token", {
         method: "POST",
       }),
       context: { cloudflare: { env: testEnv(db) } },
@@ -147,7 +148,7 @@ describe("api/agents/google-workspace-token", () => {
   });
 
   it("rejects a caller whose bearer token isn't a valid gdg-cli access token", async () => {
-    oauthClientsMock.requireCliTokenUser.mockRejectedValue(new Response("Unauthorized"));
+    cliTokenMock.findCliToken.mockResolvedValue(null);
     const { db } = fakeDb();
     const response = await action({
       request: tokenRequest({ userId: TARGET_USER_ID }),
@@ -156,8 +157,19 @@ describe("api/agents/google-workspace-token", () => {
     expect(response.status).toBe(401);
   });
 
+  it("does not disguise a database failure as an unauthorized caller", async () => {
+    cliTokenMock.findCliToken.mockRejectedValue(new Error("D1 connection lost"));
+    const { db } = fakeDb();
+    await expect(
+      action({
+        request: tokenRequest({ userId: TARGET_USER_ID }),
+        context: { cloudflare: { env: testEnv(db) } },
+      } as never),
+    ).rejects.toThrow("D1 connection lost");
+  });
+
   it("rejects any caller other than the pre-registered gdgagent-svc identity", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: "some-other-user" });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: "some-other-user" });
     const { db, audits } = fakeDb();
     const response = await action({
       request: tokenRequest({ userId: TARGET_USER_ID }),
@@ -169,7 +181,7 @@ describe("api/agents/google-workspace-token", () => {
   });
 
   it("rejects a target user with no Workspace connection", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: SERVICE_ACCOUNT_ID });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: SERVICE_ACCOUNT_ID });
     const { db, audits } = fakeDb();
     const response = await action({
       request: tokenRequest({ userId: "never-connected" }),
@@ -180,7 +192,7 @@ describe("api/agents/google-workspace-token", () => {
   });
 
   it("rejects a target user whose connection was revoked", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: SERVICE_ACCOUNT_ID });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: SERVICE_ACCOUNT_ID });
     const { db, audits } = fakeDb();
     const env = testEnv(db) as unknown as Env;
     await upsertWorkspaceConnection(env, db, TARGET_USER_ID, "refresh-token", "scope");
@@ -195,7 +207,7 @@ describe("api/agents/google-workspace-token", () => {
   });
 
   it("vends only a short-lived access token, never the refresh token", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: SERVICE_ACCOUNT_ID });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: SERVICE_ACCOUNT_ID });
     const { db, audits } = fakeDb();
     const env = testEnv(db) as unknown as Env;
     await upsertWorkspaceConnection(env, db, TARGET_USER_ID, "the-refresh-token", "scope-a");
@@ -218,7 +230,7 @@ describe("api/agents/google-workspace-token", () => {
   });
 
   it("rate-limits the caller after too many requests in the window", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: SERVICE_ACCOUNT_ID });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: SERVICE_ACCOUNT_ID });
     const { db, audits } = fakeDb();
     const env = testEnv(db) as unknown as Env;
     await upsertWorkspaceConnection(env, db, TARGET_USER_ID, "the-refresh-token", "scope-a");

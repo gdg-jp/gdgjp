@@ -87,6 +87,22 @@ UserInfo until it expires (one hour) or the new Worker is deployed, whichever co
 client that the old console creates in between keeps `skipConsent = 1`, so its users are never asked
 and the triggers refuse its tokens until `skipConsent` is set to 0.
 
+## API design
+
+- Name an endpoint or RPC method after the resource it exposes, never after the app that calls it.
+  A second app must be able to use it unchanged. When one app needs data, check first whether an
+  existing endpoint or claim already carries it.
+- Add HTTP endpoints for other services under `/api/<resource>/v<n>/` and describe them in
+  `openapi/`. Use the standard OAuth endpoint when one exists.
+- `/authorize`, `/oauth/token`, `/userinfo`, `/api/cli/logout` and
+  `/api/agents/google-workspace-token` are deprecated (`features/oauth/deprecated-endpoints.server.ts`).
+  Do not extend them or add callers. To deprecate another path, mark its operation
+  `deprecated: true` with a `description` that names the replacement; `pnpm check:apps` then
+  rejects callers and prints that description.
+- A client is first-party when its `oauthClient.userId` is NULL. Do not keep a list of client IDs.
+- 401 means the credential was refused. A database or provider failure must surface as 5xx, so
+  callers do not sign their users out during an outage.
+
 ## Single sign-on state for `*.gdgs.jp`
 
 Relying parties never trust their own cookie alone. `workers/app.ts` runs

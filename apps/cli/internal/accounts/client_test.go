@@ -67,7 +67,7 @@ func TestClientReturnsAPIDetailsOnFailure(t *testing.T) {
 
 func TestVendWorkspaceTokenSendsBearerAndTargetUserID(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodPost || request.URL.Path != "/api/agents/google-workspace-token" {
+		if request.Method != http.MethodPost || request.URL.Path != "/api/google-workspace/v1/token" {
 			t.Fatalf("unexpected request: %s %s", request.Method, request.URL.Path)
 		}
 		if got := request.Header.Get("Authorization"); got != "Bearer svc-access-token" {

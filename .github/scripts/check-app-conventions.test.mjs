@@ -291,6 +291,75 @@ test("app code reads bindings from the request context, not the cloudflare:worke
   );
 });
 
+test("new code cannot call an Accounts endpoint that OpenAPI marks deprecated", async () => {
+  const openapi = (f) => {
+    f.write(
+      "apps/accounts/openapi/openapi.yaml",
+      [
+        "paths:",
+        "  /api/auth/oauth2/token: { post: { operationId: token } }",
+        "  /oauth/token: { $ref: ./paths/deprecated.yaml#/token }",
+        "  /api/cli/logout: { $ref: ./paths/deprecated.yaml#/logout }",
+        "",
+      ].join("\n"),
+    );
+    f.write(
+      "apps/accounts/openapi/paths/deprecated.yaml",
+      [
+        "token: { post: { deprecated: true, description: Use the token_endpoint from discovery. } }",
+        "logout: { post: { deprecated: true, description: Use /api/auth/oauth2/revoke. } }",
+        "",
+      ].join("\n"),
+    );
+  };
+  const errorsFor = (path, source) =>
+    errorsAfter((f) => {
+      openapi(f);
+      f.write(path, `${source}\n`);
+    });
+
+  for (const source of [
+    "fetch(`${env.ACCOUNTS_URL}/oauth/token`);",
+    'fetch("https://accounts.gdgs.jp/oauth/token?x=1");',
+    'new URL("/oauth/token", issuer);',
+  ]) {
+    const errors = await errorsFor("apps/demo/app/features/links/client.ts", source);
+    assert.equal(errors.length, 1, source);
+    assert.match(errors[0], /client\.ts: calls the deprecated Accounts endpoint \/oauth\/token/);
+    assert.match(errors[0], /Use the token_endpoint from discovery\./);
+  }
+  const go = await errorsFor(
+    "apps/cli/internal/oauth/oauth.go",
+    'post(issuer + "/api/cli/logout")',
+  );
+  assert.equal(go.length, 1);
+  assert.match(go[0], /Use \/api\/auth\/oauth2\/revoke\./);
+
+  for (const [path, source] of [
+    ["apps/demo/app/features/links/client.ts", "fetch(`${accounts}/api/auth/oauth2/token`);"],
+    ["apps/demo/app/features/links/client.ts", 'if (pathname === "/oauth/token") respond();'],
+    ["apps/demo/app/features/links/slug.test.ts", 'fetch("https://accounts.gdgs.jp/oauth/token");'],
+    ["apps/accounts/app/features/oauth/alias.ts", 'fetch("https://accounts.gdgs.jp/oauth/token");'],
+  ]) {
+    assert.deepEqual(await errorsFor(path, source), [], `${path}: ${source}`);
+  }
+});
+
+test("the repository's own OpenAPI marks every Accounts alias deprecated", () => {
+  const spec = parseYaml(
+    readFileSync(join(repository, "apps/accounts/openapi/openapi.yaml"), "utf8"),
+  );
+  for (const path of [
+    "/authorize",
+    "/oauth/token",
+    "/userinfo",
+    "/api/cli/logout",
+    "/api/agents/google-workspace-token",
+  ]) {
+    assert.match(spec.paths[path].$ref, /deprecated\.yaml/, path);
+  }
+});
+
 test("the baseline suppresses known violations and must shrink when they are fixed", async () => {
   const id = "test-colocation:apps/demo/app/features/links/orphan.test.ts";
   const suppressed = await errorsAfter((f) => {

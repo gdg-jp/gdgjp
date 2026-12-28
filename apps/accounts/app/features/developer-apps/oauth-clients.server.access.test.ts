@@ -11,16 +11,6 @@ vi.mock("~/features/auth/auth.server", () => ({
   CHAPTERS_SCOPE: "https://gdgs.jp/scopes/chapters",
   CLI_SCOPE: "https://gdgs.jp/scopes/cli",
   requireUser: authMocks.requireUser,
-  trustedOAuthClientIds: (env: Env) =>
-    [
-      env.TINYURL_CLIENT_ID,
-      env.WIKI_CLIENT_ID,
-      env.IMG_CLIENT_ID,
-      env.SCHEDULER_CLIENT_ID,
-      env.SNS_CLIENT_ID,
-      env.AGENTS_CLIENT_ID,
-      env.PAY_CLIENT_ID,
-    ].filter(Boolean),
 }));
 
 import {
@@ -117,6 +107,26 @@ async function sha256Base64Url(value: string): Promise<string> {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+function migratedEnv() {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec("PRAGMA foreign_keys = ON");
+  const directory = new URL("../../../migrations/", import.meta.url);
+  for (const file of readdirSync(directory).sort()) {
+    raw.exec(readFileSync(new URL(file, directory), "utf8"));
+  }
+  const statement = (sql: string, params: SQLInputValue[] = []) => ({
+    bind: (...next: SQLInputValue[]) => statement(sql, next),
+    first: async () => raw.prepare(sql).all(...params)[0] ?? null,
+    run: async () => ({ meta: { changes: Number(raw.prepare(sql).run(...params).changes) } }),
+  });
+  raw.exec(`INSERT INTO chapters (id, slug, name, kind) VALUES (1, 'tokyo', 'Tokyo', 'gdg')`);
+  raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('user-1', 'Member', 'm@example.com')`);
+  raw.exec(`INSERT INTO memberships (user_id, chapter_id, role, status)
+    VALUES ('user-1', 1, 'member', 'active')`);
+  const db = { prepare: (sql: string) => statement(sql) };
+  return { raw, env: { DB: db } as unknown as Env };
+}
+
 describe("developer client access", () => {
   it("requires an active membership even for a super admin", async () => {
     authMocks.requireUser.mockResolvedValue({ ...user, isAdmin: true });
@@ -137,20 +147,23 @@ describe("developer client access", () => {
     expect(list?.args).toEqual([user.id]);
   });
 
-  it("returns 404 for another user's or a trusted client", async () => {
+  it("returns 404 for another developer's client and for a first-party client", async () => {
     const request = new Request("https://accounts.example");
-    const { env: missingEnv } = testEnv({ ownedClient: null });
-    await expect(getDeveloperClient(missingEnv, request, "other-client")).rejects.toMatchObject({
-      status: 404,
-    });
+    const { raw, env } = migratedEnv();
+    raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('user-2', 'Other', 'o@example.com')`);
+    raw.exec(`INSERT INTO "oauthClient" (id, "clientId", "redirectUris", "userId") VALUES
+      ('1', 'mine', '[]', 'user-1'),
+      ('2', 'theirs', '[]', 'user-2'),
+      ('3', 'tinyurl', '[]', NULL)`);
 
-    const { env: trustedEnv } = testEnv();
-    await expect(getDeveloperClient(trustedEnv, request, "tinyurl")).rejects.toMatchObject({
-      status: 404,
+    await expect(getDeveloperClient(env, request, "mine")).resolves.toMatchObject({
+      clientId: "mine",
     });
-    await expect(getDeveloperClient(trustedEnv, request, "sns")).rejects.toMatchObject({
-      status: 404,
-    });
+    for (const clientId of ["theirs", "tinyurl"]) {
+      await expect(getDeveloperClient(env, request, clientId)).rejects.toMatchObject({
+        status: 404,
+      });
+    }
   });
 
   it("creates a confidential PKCE client and returns its secret once", async () => {
@@ -207,26 +220,6 @@ describe("developer client access", () => {
 });
 
 describe("createDeveloperClient on the migrated schema", () => {
-  function migratedEnv() {
-    const raw = new DatabaseSync(":memory:");
-    raw.exec("PRAGMA foreign_keys = ON");
-    const directory = new URL("../../../migrations/", import.meta.url);
-    for (const file of readdirSync(directory).sort()) {
-      raw.exec(readFileSync(new URL(file, directory), "utf8"));
-    }
-    const statement = (sql: string, params: SQLInputValue[] = []) => ({
-      bind: (...next: SQLInputValue[]) => statement(sql, next),
-      first: async () => raw.prepare(sql).all(...params)[0] ?? null,
-      run: async () => ({ meta: { changes: Number(raw.prepare(sql).run(...params).changes) } }),
-    });
-    raw.exec(`INSERT INTO chapters (id, slug, name, kind) VALUES (1, 'tokyo', 'Tokyo', 'gdg')`);
-    raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('user-1', 'Member', 'm@example.com')`);
-    raw.exec(`INSERT INTO memberships (user_id, chapter_id, role, status)
-      VALUES ('user-1', 1, 'member', 'active')`);
-    const db = { prepare: (sql: string) => statement(sql) };
-    return { raw, env: { DB: db } as unknown as Env };
-  }
-
   it("inserts an enabled client that asks its users for consent", async () => {
     authMocks.requireUser.mockResolvedValue(user);
     const { raw, env } = migratedEnv();
