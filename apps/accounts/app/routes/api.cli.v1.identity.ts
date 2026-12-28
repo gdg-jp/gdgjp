@@ -1,25 +1,24 @@
 import { listActiveChaptersForUser } from "~/features/memberships/repository.server";
-import { requireCliTokenUser } from "~/features/oauth/cli-token.server";
+import { findCliToken } from "~/features/oauth/cli-token.server";
 import { getUserById } from "~/features/users/repository.server";
+import type { components } from "../../openapi/types.generated";
 import type { Route } from "./+types/api.cli.v1.identity";
+
+type CliIdentity = components["schemas"]["CliIdentity"];
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const { env } = context.cloudflare;
-  const authorization = request.headers.get("authorization") ?? "";
+  const grant = await findCliToken(env, request.headers.get("authorization"));
+  if (!grant) return unauthorized();
 
-  let id: string;
-  try {
-    ({ id } = await requireCliTokenUser(env, authorization));
-  } catch {
-    return unauthorized();
-  }
-
-  const user = await getUserById(env.DB, id);
+  const user = await getUserById(env.DB, grant.userId);
   if (!user) return unauthorized();
 
-  const chapters = await listActiveChaptersForUser(env.DB, id);
-
-  return Response.json({ user, chapters }, { headers: { "Cache-Control": "no-store" } });
+  const body: CliIdentity = {
+    user,
+    chapters: await listActiveChaptersForUser(env.DB, grant.userId),
+  };
+  return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }
 
 function unauthorized(): Response {

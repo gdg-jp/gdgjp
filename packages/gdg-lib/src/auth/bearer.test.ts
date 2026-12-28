@@ -265,3 +265,36 @@ describe("getCliIdentity", () => {
     }
   });
 });
+
+describe("when Accounts cannot answer", () => {
+  const failures: [string, () => Promise<Response>][] = [
+    ["a server error", async () => jsonResponse({ error: "x" }, 500)],
+    ["an unavailable response", async () => jsonResponse({ error: "x" }, 503)],
+    ["a rate limit", async () => jsonResponse({ error: "x" }, 429)],
+    [
+      "a network failure",
+      async () => {
+        throw new TypeError("network");
+      },
+    ],
+  ];
+
+  for (const [name, lookup] of [
+    ["getBearerIdentity", getBearerIdentity],
+    ["getCliIdentity", getCliIdentity],
+  ] as const) {
+    it.each(failures)(`${name} answers 503, not an invalid token, on %s`, async (_, respond) => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.stubGlobal("fetch", vi.fn(respond));
+      const thrown = await lookup(requestWithAuth("Bearer t"), "https://accounts.example").catch(
+        (error: unknown) => error,
+      );
+      expect(thrown).toBeInstanceOf(Response);
+      expect((thrown as Response).status).toBe(503);
+      expect((thrown as Response).headers.get("Retry-After")).toBe("5");
+      expect((thrown as Response).headers.get("Cache-Control")).toBe("no-store");
+      await expect((thrown as Response).json()).resolves.toEqual({ error: "accounts_unavailable" });
+      vi.restoreAllMocks();
+    });
+  }
+});

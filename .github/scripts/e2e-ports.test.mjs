@@ -29,6 +29,7 @@ const ports = {
   pay: 5182,
   ost: 5185,
   roster: 5186,
+  meet: 5193,
 };
 
 test("shared E2E runner changes select browser checks and their regression test", () => {
@@ -77,7 +78,7 @@ test("E2E readiness, browser origins and server commands agree in CI and local r
         appServer.port ? port : `${port}`,
       );
       assert.equal(appServer.command.includes(`run-e2e-dev.mjs ${port}`), !!CI, app);
-      if (["tinyurl", "img", "scheduler"].includes(app)) {
+      if (["tinyurl", "img", "scheduler", "meet"].includes(app)) {
         assert.equal(servers[0].url, `http://localhost:${CI ? 6173 : 5173}`);
         assert.equal(servers[0].command.includes("run-e2e-dev.mjs 6173"), !!CI);
       }

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const oauthClientsMock = vi.hoisted(() => ({ requireCliTokenUser: vi.fn() }));
+const cliTokenMock = vi.hoisted(() => ({ findCliToken: vi.fn() }));
 vi.mock("~/features/oauth/cli-token.server", () => ({
-  requireCliTokenUser: oauthClientsMock.requireCliTokenUser,
+  findCliToken: cliTokenMock.findCliToken,
 }));
 
 const dbMock = vi.hoisted(() => ({
@@ -29,13 +29,13 @@ function loaderArgs(authorization?: string) {
 
 describe("GET /api/cli/v1/identity", () => {
   beforeEach(() => {
-    oauthClientsMock.requireCliTokenUser.mockReset();
+    cliTokenMock.findCliToken.mockReset();
     dbMock.getUserById.mockReset();
     dbMock.listActiveChaptersForUser.mockReset();
   });
 
   it("returns the user's image and isAdmin from the user table row for a valid gdg-cli token", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: "user-1" });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: "user-1" });
     dbMock.getUserById.mockResolvedValue({
       id: "user-1",
       email: "organizer@example.com",
@@ -64,7 +64,7 @@ describe("GET /api/cli/v1/identity", () => {
   });
 
   it("rejects a token that lacks the CLI scope", async () => {
-    oauthClientsMock.requireCliTokenUser.mockRejectedValue(new Response("Unauthorized"));
+    cliTokenMock.findCliToken.mockResolvedValue(null);
 
     const response = await loader(loaderArgs("Bearer no-cli-scope-token"));
 
@@ -74,16 +74,16 @@ describe("GET /api/cli/v1/identity", () => {
   });
 
   it("rejects a missing Authorization header", async () => {
-    oauthClientsMock.requireCliTokenUser.mockRejectedValue(new Response("Unauthorized"));
+    cliTokenMock.findCliToken.mockResolvedValue(null);
 
     const response = await loader(loaderArgs());
 
     expect(response.status).toBe(401);
-    expect(oauthClientsMock.requireCliTokenUser).toHaveBeenCalledWith(expect.anything(), "");
+    expect(cliTokenMock.findCliToken).toHaveBeenCalledWith(expect.anything(), null);
   });
 
   it("returns 401 instead of 500 when the token's user row is missing", async () => {
-    oauthClientsMock.requireCliTokenUser.mockResolvedValue({ id: "ghost-user" });
+    cliTokenMock.findCliToken.mockResolvedValue({ userId: "ghost-user" });
     dbMock.getUserById.mockResolvedValue(null);
 
     const response = await loader(loaderArgs("Bearer valid-cli-token"));
@@ -91,5 +91,13 @@ describe("GET /api/cli/v1/identity", () => {
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toEqual({ error: "invalid_token" });
     expect(dbMock.listActiveChaptersForUser).not.toHaveBeenCalled();
+  });
+
+  it("does not disguise a database failure as an invalid token", async () => {
+    cliTokenMock.findCliToken.mockRejectedValue(new Error("D1 connection lost"));
+
+    await expect(loader(loaderArgs("Bearer valid-cli-token"))).rejects.toThrow(
+      "D1 connection lost",
+    );
   });
 });

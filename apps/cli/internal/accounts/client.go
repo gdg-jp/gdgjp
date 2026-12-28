@@ -1,11 +1,9 @@
 package accounts
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"strings"
@@ -14,9 +12,7 @@ import (
 const DefaultBaseURL = "https://accounts.gdgs.jp"
 
 type AccountsClient struct {
-	baseURL    string
-	httpClient *http.Client
-	client     *ClientWithResponses
+	client *ClientWithResponses
 }
 
 type HTTPError struct {
@@ -43,7 +39,7 @@ func NewAccountsClient(baseURL string, httpClient *http.Client) *AccountsClient 
 	if err != nil {
 		panic(err)
 	}
-	return &AccountsClient{baseURL: trimmed, httpClient: httpClient, client: generated}
+	return &AccountsClient{client: generated}
 }
 
 type CreateClientInput struct {
@@ -131,54 +127,23 @@ func (c *AccountsClient) VendWorkspaceToken(
 	accessToken string,
 	userID string,
 ) (WorkspaceTokenResult, error) {
-	body, err := json.Marshal(struct {
-		UserID string `json:"userId"`
-	}{UserID: userID})
-	if err != nil {
-		return WorkspaceTokenResult{}, err
-	}
-	request, err := http.NewRequestWithContext(
+	response, err := c.client.VendGoogleWorkspaceTokenWithResponse(
 		ctx,
-		http.MethodPost,
-		c.baseURL+"/api/agents/google-workspace-token",
-		bytes.NewReader(body),
+		GoogleWorkspaceTokenRequest{UserId: userID},
+		bearer(accessToken),
 	)
+	contents, err := rawResponse(response, err)
 	if err != nil {
 		return WorkspaceTokenResult{}, err
 	}
-	request.Header.Set("Authorization", "Bearer "+accessToken)
-	request.Header.Set("Content-Type", "application/json")
-
-	response, err := c.httpClient.Do(request)
-	if err != nil {
-		return WorkspaceTokenResult{}, fmt.Errorf("contact GDG Japan Accounts: %w", err)
-	}
-	defer response.Body.Close()
-	contents, err := io.ReadAll(response.Body)
-	if err != nil {
-		return WorkspaceTokenResult{}, fmt.Errorf("read GDG Japan Accounts response: %w", err)
-	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return WorkspaceTokenResult{}, &HTTPError{
-			StatusCode: response.StatusCode,
-			Status:     response.Status,
-			Message:    errorMessage(contents),
-		}
-	}
-	var parsed struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-	}
-	if err := json.Unmarshal(contents, &parsed); err != nil {
-		return WorkspaceTokenResult{}, fmt.Errorf("parse Google Workspace token response: %w", err)
-	}
-	if parsed.AccessToken == "" || parsed.ExpiresIn <= 0 {
+	token := response.JSON200
+	if token == nil || token.AccessToken == "" || token.ExpiresIn <= 0 {
 		return WorkspaceTokenResult{}, fmt.Errorf(
 			"GDG Japan Accounts returned a malformed token response: %s",
 			strings.TrimSpace(string(contents)),
 		)
 	}
-	return WorkspaceTokenResult{AccessToken: parsed.AccessToken, ExpiresIn: parsed.ExpiresIn}, nil
+	return WorkspaceTokenResult{AccessToken: token.AccessToken, ExpiresIn: token.ExpiresIn}, nil
 }
 
 func bearer(token string) RequestEditorFn {

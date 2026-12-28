@@ -1,6 +1,10 @@
 post:
   operationId: token
-  summary: Exchange an authorization code or refresh token
+  summary: Exchange an authorization code, refresh token, or approved device code
+  description: >-
+    Confidential clients authenticate with HTTP Basic (client_secret_basic). The public gdg-cli
+    client sends client_id in the form instead.
+  security: [{ clientBasic: [] }, {}]
   requestBody:
     required: true
     content:
@@ -9,11 +13,18 @@ post:
           type: object
           required: [grant_type]
           properties:
-            grant_type: { type: string, enum: [authorization_code, refresh_token] }
+            grant_type:
+              type: string
+              enum:
+                - authorization_code
+                - refresh_token
+                - urn:ietf:params:oauth:grant-type:device_code
+            client_id: { type: string }
             code: { type: string }
             redirect_uri: { type: string, format: uri }
             code_verifier: { type: string }
             refresh_token: { type: string }
+            device_code: { type: string }
   responses:
     '200': { description: OAuth token response as defined by RFC 6749 }
     '400': { $ref: ../components/responses/index.yaml#/BadRequest }

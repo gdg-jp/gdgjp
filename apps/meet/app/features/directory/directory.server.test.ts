@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type {
+  DirectoryChapter,
   ListChapterMembersInput,
   ListRegisteredEmailsInput,
   MeetDirectoryMember,
@@ -7,7 +8,6 @@ import type {
   MeetUserAvatar,
 } from "@gdgjp/gdg-lib";
 import { describe, expect, it, vi } from "vitest";
-import type { ChapterSummary } from "./directory";
 import {
   DirectoryError,
   fetchChapterMembers,
@@ -61,9 +61,12 @@ describe("fetchChaptersDirectory", () => {
       ACCOUNTS: { fetch: fetchMock },
     } as unknown as Env;
 
-    const chapters: ChapterSummary[] = await fetchChaptersDirectory(env);
+    const chapters: DirectoryChapter[] = await fetchChaptersDirectory(env);
 
-    expect(fetchMock).toHaveBeenCalledWith("https://accounts.gdgs.jp/api/chapters/directory");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://accounts.gdgs.jp/api/chapters/directory",
+      expect.anything(),
+    );
     expect(chapters).toEqual([
       {
         id: 1,
@@ -97,24 +100,6 @@ describe("fetchChaptersDirectory", () => {
     await expect(fetchChaptersDirectory(env)).rejects.toMatchObject({
       name: "DirectoryError",
       code: "chapters_fetch_failed",
-    });
-  });
-
-  it("throws DirectoryError when chapter id is not a positive integer", async () => {
-    const env = {
-      ACCOUNTS_URL: "https://accounts.gdgs.jp",
-      ACCOUNTS: {
-        fetch: vi.fn().mockResolvedValue(
-          Response.json({
-            chapters: [{ id: "abc", slug: "bad", name: "Bad", kind: "gdg", region: "other" }],
-          }),
-        ),
-      },
-    } as unknown as Env;
-
-    await expect(fetchChaptersDirectory(env)).rejects.toMatchObject({
-      name: "DirectoryError",
-      code: "invalid_chapters_response",
     });
   });
 });

@@ -2,6 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 const PORT = process.env.CI ? 6193 : 5193;
 const BASE_URL = `http://localhost:${PORT}`;
+const ACCOUNTS_PORT = process.env.CI ? 6173 : 5173;
+const ACCOUNTS_URL = `http://localhost:${ACCOUNTS_PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -19,11 +21,22 @@ export default defineConfig({
     locale: "ja-JP",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: process.env.CI ? `node ../../scripts/run-e2e-dev.mjs ${PORT}` : "pnpm dev",
-    port: PORT,
-    gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
-    reuseExistingServer: !process.env.CI,
-    timeout: 240_000,
-  },
+  webServer: [
+    {
+      command: process.env.CI
+        ? `cd ../accounts && node ../../scripts/run-e2e-dev.mjs ${ACCOUNTS_PORT}`
+        : "pnpm --dir ../accounts dev",
+      url: ACCOUNTS_URL,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
+    {
+      command: process.env.CI ? `node ../../scripts/run-e2e-dev.mjs ${PORT}` : "pnpm dev",
+      port: PORT,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+      reuseExistingServer: !process.env.CI,
+      timeout: 240_000,
+    },
+  ],
 });

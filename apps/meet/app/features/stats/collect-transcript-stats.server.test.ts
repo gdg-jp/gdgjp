@@ -8,6 +8,7 @@ import { collectTranscriptStatsJob } from "./collect-transcript-stats.server";
 
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
 const HOST_EMAIL = "community-support@gdgoc.jp";
+const TEST_NOW = new Date("2026-11-20T00:00:00.000Z");
 
 function createFakeTranscriptDb(connection: GoogleConnectionRow) {
   const raw = new DatabaseSync(":memory:");
@@ -154,10 +155,13 @@ async function createEnvFixture() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(TEST_NOW);
   resetGoogleAccessTokenCache();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   resetGoogleAccessTokenCache();
 });
 

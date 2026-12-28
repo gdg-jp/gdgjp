@@ -5,7 +5,7 @@
       "sha256": "7e532524932e7d1f1df3aac1e3c1b4d5f6928376e11845078d94791f29a0997a",
       "category": "public-api",
       "reason": "Retains the externally observable HTTP authorization and response contract; only the supporting document path changed in this migration.",
-      "evidence": "apps/accounts/app/routes/api.agents.google-workspace-token.test.ts"
+      "evidence": "apps/accounts/app/routes/api.google-workspace.v1.token.test.ts"
     },
     {
       "path": "apps/sns/app/features/cli-api/http.server.ts",

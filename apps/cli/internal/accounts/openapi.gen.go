@@ -17,8 +17,15 @@ import (
 )
 
 const (
-	BearerAuthScopes = "bearerAuth.Scopes"
-	CookieAuthScopes = "cookieAuth.Scopes"
+	BearerAuthScopes  = "bearerAuth.Scopes"
+	ClientBasicScopes = "clientBasic.Scopes"
+	CookieAuthScopes  = "cookieAuth.Scopes"
+)
+
+// Defines values for ChapterKind.
+const (
+	Gdg   ChapterKind = "gdg"
+	Gdgoc ChapterKind = "gdgoc"
 )
 
 // Defines values for ChapterRegion.
@@ -34,10 +41,10 @@ const (
 	Tohoku   ChapterRegion = "tohoku"
 )
 
-// Defines values for CliIdentityChaptersRole.
+// Defines values for ChapterMembershipRole.
 const (
-	Member    CliIdentityChaptersRole = "member"
-	Organizer CliIdentityChaptersRole = "organizer"
+	Member    ChapterMembershipRole = "member"
+	Organizer ChapterMembershipRole = "organizer"
 )
 
 // Defines values for OAuthClientGrantTypes.
@@ -125,24 +132,39 @@ const (
 
 // Defines values for AuthorizeParamsCodeChallengeMethod.
 const (
-	Plain AuthorizeParamsCodeChallengeMethod = "plain"
-	S256  AuthorizeParamsCodeChallengeMethod = "S256"
+	S256 AuthorizeParamsCodeChallengeMethod = "S256"
+)
+
+// Defines values for IntrospectFormdataBodyTokenTypeHint.
+const (
+	IntrospectFormdataBodyTokenTypeHintAccessToken  IntrospectFormdataBodyTokenTypeHint = "access_token"
+	IntrospectFormdataBodyTokenTypeHintRefreshToken IntrospectFormdataBodyTokenTypeHint = "refresh_token"
+)
+
+// Defines values for RevokeFormdataBodyTokenTypeHint.
+const (
+	RevokeFormdataBodyTokenTypeHintAccessToken  RevokeFormdataBodyTokenTypeHint = "access_token"
+	RevokeFormdataBodyTokenTypeHintRefreshToken RevokeFormdataBodyTokenTypeHint = "refresh_token"
 )
 
 // Defines values for TokenFormdataBodyGrantType.
 const (
-	TokenFormdataBodyGrantTypeAuthorizationCode TokenFormdataBodyGrantType = "authorization_code"
-	TokenFormdataBodyGrantTypeRefreshToken      TokenFormdataBodyGrantType = "refresh_token"
+	TokenFormdataBodyGrantTypeAuthorizationCode                     TokenFormdataBodyGrantType = "authorization_code"
+	TokenFormdataBodyGrantTypeRefreshToken                          TokenFormdataBodyGrantType = "refresh_token"
+	TokenFormdataBodyGrantTypeUrnIetfParamsOauthGrantTypeDeviceCode TokenFormdataBodyGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 )
 
 // Chapter defines model for Chapter.
 type Chapter struct {
 	Id     string        `json:"id"`
-	Kind   string        `json:"kind"`
+	Kind   ChapterKind   `json:"kind"`
 	Name   string        `json:"name"`
 	Region ChapterRegion `json:"region"`
 	Slug   string        `json:"slug"`
 }
+
+// ChapterKind defines model for Chapter.Kind.
+type ChapterKind string
 
 // ChapterRegion defines model for Chapter.Region.
 type ChapterRegion string
@@ -152,14 +174,20 @@ type ChapterDirectory struct {
 	Chapters []Chapter `json:"chapters"`
 }
 
+// ChapterMembership defines model for ChapterMembership.
+type ChapterMembership struct {
+	ChapterId   int                   `json:"chapterId"`
+	ChapterSlug string                `json:"chapterSlug"`
+	Role        ChapterMembershipRole `json:"role"`
+}
+
+// ChapterMembershipRole defines model for ChapterMembership.Role.
+type ChapterMembershipRole string
+
 // CliIdentity defines model for CliIdentity.
 type CliIdentity struct {
-	Chapters []struct {
-		ChapterId   int                     `json:"chapterId"`
-		ChapterSlug string                  `json:"chapterSlug"`
-		Role        CliIdentityChaptersRole `json:"role"`
-	} `json:"chapters"`
-	User struct {
+	Chapters []ChapterMembership `json:"chapters"`
+	User     struct {
 		Email   string  `json:"email"`
 		Id      string  `json:"id"`
 		Image   *string `json:"image"`
@@ -168,13 +196,32 @@ type CliIdentity struct {
 	} `json:"user"`
 }
 
-// CliIdentityChaptersRole defines model for CliIdentity.Chapters.Role.
-type CliIdentityChaptersRole string
+// DeviceAuthorization defines model for DeviceAuthorization.
+type DeviceAuthorization struct {
+	DeviceCode              string `json:"device_code"`
+	ExpiresIn               int    `json:"expires_in"`
+	Interval                int    `json:"interval"`
+	UserCode                string `json:"user_code"`
+	VerificationUri         string `json:"verification_uri"`
+	VerificationUriComplete string `json:"verification_uri_complete"`
+}
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	Error            string  `json:"error"`
 	ErrorDescription *string `json:"error_description,omitempty"`
+}
+
+// GoogleWorkspaceToken defines model for GoogleWorkspaceToken.
+type GoogleWorkspaceToken struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+}
+
+// GoogleWorkspaceTokenRequest defines model for GoogleWorkspaceTokenRequest.
+type GoogleWorkspaceTokenRequest struct {
+	// UserId Accounts user ID (sub) of the linked user.
+	UserId string `json:"userId"`
 }
 
 // OAuthClient defines model for OAuthClient.
@@ -284,6 +331,49 @@ type OAuthClientUpdate struct {
 	Update   OAuthClientInput `json:"update"`
 }
 
+// RpSession defines model for RpSession.
+type RpSession struct {
+	Active                    bool                 `json:"active"`
+	Email                     *string              `json:"email,omitempty"`
+	EmailVerified             *bool                `json:"email_verified,omitempty"`
+	HttpsgdgsJpclaimschapters *[]ChapterMembership `json:"https://gdgs.jp/claims/chapters,omitempty"`
+	HttpsgdgsJpclaimsisAdmin  *bool                `json:"https://gdgs.jp/claims/is_admin,omitempty"`
+	Name                      *string              `json:"name,omitempty"`
+	Picture                   *string              `json:"picture"`
+
+	// SessionExpiresAt Unix time in milliseconds.
+	SessionExpiresAt *int64  `json:"session_expires_at,omitempty"`
+	Sub              *string `json:"sub,omitempty"`
+}
+
+// UserInfo defines model for UserInfo.
+type UserInfo struct {
+	// Email Requires the email scope.
+	Email *string `json:"email,omitempty"`
+
+	// EmailVerified Requires the email scope.
+	EmailVerified *bool `json:"email_verified,omitempty"`
+
+	// HttpsgdgsJpclaimschapters Active memberships. Requires the https://gdgs.jp/scopes/chapters scope.
+	HttpsgdgsJpclaimschapters *[]ChapterMembership `json:"https://gdgs.jp/claims/chapters,omitempty"`
+
+	// HttpsgdgsJpclaimsclient The client the access token was issued to.
+	HttpsgdgsJpclaimsclient *struct {
+		FirstParty bool   `json:"first_party"`
+		Id         string `json:"id"`
+	} `json:"https://gdgs.jp/claims/client,omitempty"`
+
+	// HttpsgdgsJpclaimsisAdmin Requires the https://gdgs.jp/scopes/chapters scope.
+	HttpsgdgsJpclaimsisAdmin *bool `json:"https://gdgs.jp/claims/is_admin,omitempty"`
+
+	// Name Requires the profile scope.
+	Name *string `json:"name,omitempty"`
+
+	// Picture Requires the profile scope.
+	Picture *string `json:"picture,omitempty"`
+	Sub     string  `json:"sub"`
+}
+
 // ChapterQuery defines model for ChapterQuery.
 type ChapterQuery = string
 
@@ -293,8 +383,29 @@ type ClientId = string
 // BadRequest defines model for BadRequest.
 type BadRequest = ErrorResponse
 
+// Failure defines model for Failure.
+type Failure = ErrorResponse
+
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = ErrorResponse
+
+// AuthorizeParams defines parameters for Authorize.
+type AuthorizeParams struct {
+	ClientId            string                             `form:"client_id" json:"client_id"`
+	RedirectUri         string                             `form:"redirect_uri" json:"redirect_uri"`
+	ResponseType        AuthorizeParamsResponseType        `form:"response_type" json:"response_type"`
+	Scope               string                             `form:"scope" json:"scope"`
+	CodeChallenge       string                             `form:"code_challenge" json:"code_challenge"`
+	CodeChallengeMethod AuthorizeParamsCodeChallengeMethod `form:"code_challenge_method" json:"code_challenge_method"`
+	State               *string                            `form:"state,omitempty" json:"state,omitempty"`
+	Nonce               *string                            `form:"nonce,omitempty" json:"nonce,omitempty"`
+}
+
+// AuthorizeParamsResponseType defines parameters for Authorize.
+type AuthorizeParamsResponseType string
+
+// AuthorizeParamsCodeChallengeMethod defines parameters for Authorize.
+type AuthorizeParamsCodeChallengeMethod string
 
 // RotateOAuthClientSecretJSONBody defines parameters for RotateOAuthClientSecret.
 type RotateOAuthClientSecretJSONBody struct {
@@ -306,37 +417,42 @@ type DeleteOAuthClientJSONBody struct {
 	ClientId string `json:"client_id"`
 }
 
+// DeviceAuthorizationFormdataBody defines parameters for DeviceAuthorization.
+type DeviceAuthorizationFormdataBody struct {
+	ClientId string  `form:"client_id" json:"client_id"`
+	Scope    *string `form:"scope,omitempty" json:"scope,omitempty"`
+}
+
 // GetOAuthClientParams defines parameters for GetOAuthClient.
 type GetOAuthClientParams struct {
 	ClientId ClientId `form:"client_id" json:"client_id"`
 }
 
-// ListChapterDirectoryParams defines parameters for ListChapterDirectory.
-type ListChapterDirectoryParams struct {
-	Q *ChapterQuery `form:"q,omitempty" json:"q,omitempty"`
+// IntrospectFormdataBody defines parameters for Introspect.
+type IntrospectFormdataBody struct {
+	Token         string                               `form:"token" json:"token"`
+	TokenTypeHint *IntrospectFormdataBodyTokenTypeHint `form:"token_type_hint,omitempty" json:"token_type_hint,omitempty"`
 }
 
-// AuthorizeParams defines parameters for Authorize.
-type AuthorizeParams struct {
-	ClientId            string                              `form:"client_id" json:"client_id"`
-	RedirectUri         string                              `form:"redirect_uri" json:"redirect_uri"`
-	ResponseType        AuthorizeParamsResponseType         `form:"response_type" json:"response_type"`
-	Scope               string                              `form:"scope" json:"scope"`
-	State               *string                             `form:"state,omitempty" json:"state,omitempty"`
-	CodeChallenge       *string                             `form:"code_challenge,omitempty" json:"code_challenge,omitempty"`
-	CodeChallengeMethod *AuthorizeParamsCodeChallengeMethod `form:"code_challenge_method,omitempty" json:"code_challenge_method,omitempty"`
+// IntrospectFormdataBodyTokenTypeHint defines parameters for Introspect.
+type IntrospectFormdataBodyTokenTypeHint string
+
+// RevokeFormdataBody defines parameters for Revoke.
+type RevokeFormdataBody struct {
+	ClientId      *string                          `form:"client_id,omitempty" json:"client_id,omitempty"`
+	Token         string                           `form:"token" json:"token"`
+	TokenTypeHint *RevokeFormdataBodyTokenTypeHint `form:"token_type_hint,omitempty" json:"token_type_hint,omitempty"`
 }
 
-// AuthorizeParamsResponseType defines parameters for Authorize.
-type AuthorizeParamsResponseType string
-
-// AuthorizeParamsCodeChallengeMethod defines parameters for Authorize.
-type AuthorizeParamsCodeChallengeMethod string
+// RevokeFormdataBodyTokenTypeHint defines parameters for Revoke.
+type RevokeFormdataBodyTokenTypeHint string
 
 // TokenFormdataBody defines parameters for Token.
 type TokenFormdataBody struct {
+	ClientId     *string                    `form:"client_id,omitempty" json:"client_id,omitempty"`
 	Code         *string                    `form:"code,omitempty" json:"code,omitempty"`
 	CodeVerifier *string                    `form:"code_verifier,omitempty" json:"code_verifier,omitempty"`
+	DeviceCode   *string                    `form:"device_code,omitempty" json:"device_code,omitempty"`
 	GrantType    TokenFormdataBodyGrantType `form:"grant_type" json:"grant_type"`
 	RedirectUri  *string                    `form:"redirect_uri,omitempty" json:"redirect_uri,omitempty"`
 	RefreshToken *string                    `form:"refresh_token,omitempty" json:"refresh_token,omitempty"`
@@ -344,6 +460,17 @@ type TokenFormdataBody struct {
 
 // TokenFormdataBodyGrantType defines parameters for Token.
 type TokenFormdataBodyGrantType string
+
+// ListChapterDirectoryParams defines parameters for ListChapterDirectory.
+type ListChapterDirectoryParams struct {
+	Q *ChapterQuery `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// CheckRpSessionJSONBody defines parameters for CheckRpSession.
+type CheckRpSessionJSONBody struct {
+	Sid string `json:"sid"`
+	Sub string `json:"sub"`
+}
 
 // RotateOAuthClientSecretJSONRequestBody defines body for RotateOAuthClientSecret for application/json ContentType.
 type RotateOAuthClientSecretJSONRequestBody RotateOAuthClientSecretJSONBody
@@ -354,11 +481,26 @@ type CreateOAuthClientJSONRequestBody = OAuthClientInput
 // DeleteOAuthClientJSONRequestBody defines body for DeleteOAuthClient for application/json ContentType.
 type DeleteOAuthClientJSONRequestBody DeleteOAuthClientJSONBody
 
-// UpdateOAuthClientJSONRequestBody defines body for UpdateOAuthClient for application/json ContentType.
-type UpdateOAuthClientJSONRequestBody = OAuthClientUpdate
+// DeviceAuthorizationFormdataRequestBody defines body for DeviceAuthorization for application/x-www-form-urlencoded ContentType.
+type DeviceAuthorizationFormdataRequestBody DeviceAuthorizationFormdataBody
+
+// IntrospectFormdataRequestBody defines body for Introspect for application/x-www-form-urlencoded ContentType.
+type IntrospectFormdataRequestBody IntrospectFormdataBody
+
+// RevokeFormdataRequestBody defines body for Revoke for application/x-www-form-urlencoded ContentType.
+type RevokeFormdataRequestBody RevokeFormdataBody
 
 // TokenFormdataRequestBody defines body for Token for application/x-www-form-urlencoded ContentType.
 type TokenFormdataRequestBody TokenFormdataBody
+
+// UpdateOAuthClientJSONRequestBody defines body for UpdateOAuthClient for application/json ContentType.
+type UpdateOAuthClientJSONRequestBody = OAuthClientUpdate
+
+// VendGoogleWorkspaceTokenJSONRequestBody defines body for VendGoogleWorkspaceToken for application/json ContentType.
+type VendGoogleWorkspaceTokenJSONRequestBody = GoogleWorkspaceTokenRequest
+
+// CheckRpSessionJSONRequestBody defines body for CheckRpSession for application/json ContentType.
+type CheckRpSessionJSONRequestBody CheckRpSessionJSONBody
 
 // RequestEditorFn  is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -439,6 +581,9 @@ type ClientInterface interface {
 	// OpenidConfiguration request
 	OpenidConfiguration(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// Authorize request
+	Authorize(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RotateOAuthClientSecretWithBody request with any body
 	RotateOAuthClientSecretWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -454,39 +599,58 @@ type ClientInterface interface {
 
 	DeleteOAuthClient(ctx context.Context, body DeleteOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeviceAuthorizationWithBody request with any body
+	DeviceAuthorizationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	DeviceAuthorizationWithFormdataBody(ctx context.Context, body DeviceAuthorizationFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetOAuthClient request
 	GetOAuthClient(ctx context.Context, params *GetOAuthClientParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListOAuthClients request
 	ListOAuthClients(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateOAuthClientWithBody request with any body
-	UpdateOAuthClientWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// IntrospectWithBody request with any body
+	IntrospectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	UpdateOAuthClient(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	IntrospectWithFormdataBody(ctx context.Context, body IntrospectFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListChapterDirectory request
-	ListChapterDirectory(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// RevokeWithBody request with any body
+	RevokeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// LogoutCli request
-	LogoutCli(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetCliIdentity request
-	GetCliIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// Authorize request
-	Authorize(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RevokeWithFormdataBody(ctx context.Context, body RevokeFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// TokenWithBody request with any body
 	TokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	TokenWithFormdataBody(ctx context.Context, body TokenFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// UpdateOAuthClientWithBody request with any body
+	UpdateOAuthClientWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	UpdateOAuthClient(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// UserinfoGet request
 	UserinfoGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UserinfoPost request
 	UserinfoPost(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListChapterDirectory request
+	ListChapterDirectory(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCliIdentity request
+	GetCliIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// VendGoogleWorkspaceTokenWithBody request with any body
+	VendGoogleWorkspaceTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	VendGoogleWorkspaceToken(ctx context.Context, body VendGoogleWorkspaceTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckRpSessionWithBody request with any body
+	CheckRpSessionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CheckRpSession(ctx context.Context, body CheckRpSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) OauthAuthorizationServerMetadata(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -503,6 +667,18 @@ func (c *Client) OauthAuthorizationServerMetadata(ctx context.Context, reqEditor
 
 func (c *Client) OpenidConfiguration(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenidConfigurationRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) Authorize(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAuthorizeRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -585,6 +761,30 @@ func (c *Client) DeleteOAuthClient(ctx context.Context, body DeleteOAuthClientJS
 	return c.Client.Do(req)
 }
 
+func (c *Client) DeviceAuthorizationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeviceAuthorizationRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeviceAuthorizationWithFormdataBody(ctx context.Context, body DeviceAuthorizationFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeviceAuthorizationRequestWithFormdataBody(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) GetOAuthClient(ctx context.Context, params *GetOAuthClientParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetOAuthClientRequest(c.Server, params)
 	if err != nil {
@@ -609,8 +809,8 @@ func (c *Client) ListOAuthClients(ctx context.Context, reqEditors ...RequestEdit
 	return c.Client.Do(req)
 }
 
-func (c *Client) UpdateOAuthClientWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateOAuthClientRequestWithBody(c.Server, contentType, body)
+func (c *Client) IntrospectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIntrospectRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -621,8 +821,8 @@ func (c *Client) UpdateOAuthClientWithBody(ctx context.Context, contentType stri
 	return c.Client.Do(req)
 }
 
-func (c *Client) UpdateOAuthClient(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewUpdateOAuthClientRequest(c.Server, body)
+func (c *Client) IntrospectWithFormdataBody(ctx context.Context, body IntrospectFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewIntrospectRequestWithFormdataBody(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -633,8 +833,8 @@ func (c *Client) UpdateOAuthClient(ctx context.Context, body UpdateOAuthClientJS
 	return c.Client.Do(req)
 }
 
-func (c *Client) ListChapterDirectory(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListChapterDirectoryRequest(c.Server, params)
+func (c *Client) RevokeWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeRequestWithBody(c.Server, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -645,32 +845,8 @@ func (c *Client) ListChapterDirectory(ctx context.Context, params *ListChapterDi
 	return c.Client.Do(req)
 }
 
-func (c *Client) LogoutCli(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewLogoutCliRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) GetCliIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetCliIdentityRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) Authorize(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAuthorizeRequest(c.Server, params)
+func (c *Client) RevokeWithFormdataBody(ctx context.Context, body RevokeFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeRequestWithFormdataBody(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -705,6 +881,30 @@ func (c *Client) TokenWithFormdataBody(ctx context.Context, body TokenFormdataRe
 	return c.Client.Do(req)
 }
 
+func (c *Client) UpdateOAuthClientWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateOAuthClientRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UpdateOAuthClient(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateOAuthClientRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) UserinfoGet(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUserinfoGetRequest(c.Server)
 	if err != nil {
@@ -719,6 +919,78 @@ func (c *Client) UserinfoGet(ctx context.Context, reqEditors ...RequestEditorFn)
 
 func (c *Client) UserinfoPost(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUserinfoPostRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListChapterDirectory(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListChapterDirectoryRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetCliIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCliIdentityRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) VendGoogleWorkspaceTokenWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVendGoogleWorkspaceTokenRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) VendGoogleWorkspaceToken(ctx context.Context, body VendGoogleWorkspaceTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewVendGoogleWorkspaceTokenRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CheckRpSessionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckRpSessionRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CheckRpSession(ctx context.Context, body CheckRpSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckRpSessionRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -773,6 +1045,143 @@ func NewOpenidConfigurationRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAuthorizeRequest generates requests for Authorize
+func NewAuthorizeRequest(server string, params *AuthorizeParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/authorize")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "client_id", runtime.ParamLocationQuery, params.ClientId); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "redirect_uri", runtime.ParamLocationQuery, params.RedirectUri); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "response_type", runtime.ParamLocationQuery, params.ResponseType); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "scope", runtime.ParamLocationQuery, params.Scope); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "code_challenge", runtime.ParamLocationQuery, params.CodeChallenge); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "code_challenge_method", runtime.ParamLocationQuery, params.CodeChallengeMethod); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "state", runtime.ParamLocationQuery, *params.State); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		if params.Nonce != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "nonce", runtime.ParamLocationQuery, *params.Nonce); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
 	}
 
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
@@ -903,6 +1312,46 @@ func NewDeleteOAuthClientRequestWithBody(server string, contentType string, body
 	return req, nil
 }
 
+// NewDeviceAuthorizationRequestWithFormdataBody calls the generic DeviceAuthorization builder with application/x-www-form-urlencoded body
+func NewDeviceAuthorizationRequestWithFormdataBody(server string, body DeviceAuthorizationFormdataRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	bodyStr, err := runtime.MarshalForm(body, nil)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = strings.NewReader(bodyStr.Encode())
+	return NewDeviceAuthorizationRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewDeviceAuthorizationRequestWithBody generates requests for DeviceAuthorization with any type of body
+func NewDeviceAuthorizationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/device_authorization")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetOAuthClientRequest generates requests for GetOAuthClient
 func NewGetOAuthClientRequest(server string, params *GetOAuthClientParams) (*http.Request, error) {
 	var err error
@@ -975,6 +1424,126 @@ func NewListOAuthClientsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewIntrospectRequestWithFormdataBody calls the generic Introspect builder with application/x-www-form-urlencoded body
+func NewIntrospectRequestWithFormdataBody(server string, body IntrospectFormdataRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	bodyStr, err := runtime.MarshalForm(body, nil)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = strings.NewReader(bodyStr.Encode())
+	return NewIntrospectRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewIntrospectRequestWithBody generates requests for Introspect with any type of body
+func NewIntrospectRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/introspect")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRevokeRequestWithFormdataBody calls the generic Revoke builder with application/x-www-form-urlencoded body
+func NewRevokeRequestWithFormdataBody(server string, body RevokeFormdataRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	bodyStr, err := runtime.MarshalForm(body, nil)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = strings.NewReader(bodyStr.Encode())
+	return NewRevokeRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewRevokeRequestWithBody generates requests for Revoke with any type of body
+func NewRevokeRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/revoke")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTokenRequestWithFormdataBody calls the generic Token builder with application/x-www-form-urlencoded body
+func NewTokenRequestWithFormdataBody(server string, body TokenFormdataRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	bodyStr, err := runtime.MarshalForm(body, nil)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = strings.NewReader(bodyStr.Encode())
+	return NewTokenRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewTokenRequestWithBody generates requests for Token with any type of body
+func NewTokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/token")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewUpdateOAuthClientRequest calls the generic UpdateOAuthClient builder with application/json body
 func NewUpdateOAuthClientRequest(server string, body UpdateOAuthClientJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -1011,6 +1580,60 @@ func NewUpdateOAuthClientRequestWithBody(server string, contentType string, body
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewUserinfoGetRequest generates requests for UserinfoGet
+func NewUserinfoGetRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/userinfo")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUserinfoPostRequest generates requests for UserinfoPost
+func NewUserinfoPostRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/auth/oauth2/userinfo")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -1064,33 +1687,6 @@ func NewListChapterDirectoryRequest(server string, params *ListChapterDirectoryP
 	return req, nil
 }
 
-// NewLogoutCliRequest generates requests for LogoutCli
-func NewLogoutCliRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/api/cli/logout")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetCliIdentityRequest generates requests for GetCliIdentity
 func NewGetCliIdentityRequest(server string) (*http.Request, error) {
 	var err error
@@ -1118,148 +1714,19 @@ func NewGetCliIdentityRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewAuthorizeRequest generates requests for Authorize
-func NewAuthorizeRequest(server string, params *AuthorizeParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/authorize")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		queryValues := queryURL.Query()
-
-		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "client_id", runtime.ParamLocationQuery, params.ClientId); err != nil {
-			return nil, err
-		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-			return nil, err
-		} else {
-			for k, v := range parsed {
-				for _, v2 := range v {
-					queryValues.Add(k, v2)
-				}
-			}
-		}
-
-		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "redirect_uri", runtime.ParamLocationQuery, params.RedirectUri); err != nil {
-			return nil, err
-		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-			return nil, err
-		} else {
-			for k, v := range parsed {
-				for _, v2 := range v {
-					queryValues.Add(k, v2)
-				}
-			}
-		}
-
-		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "response_type", runtime.ParamLocationQuery, params.ResponseType); err != nil {
-			return nil, err
-		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-			return nil, err
-		} else {
-			for k, v := range parsed {
-				for _, v2 := range v {
-					queryValues.Add(k, v2)
-				}
-			}
-		}
-
-		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "scope", runtime.ParamLocationQuery, params.Scope); err != nil {
-			return nil, err
-		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-			return nil, err
-		} else {
-			for k, v := range parsed {
-				for _, v2 := range v {
-					queryValues.Add(k, v2)
-				}
-			}
-		}
-
-		if params.State != nil {
-
-			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "state", runtime.ParamLocationQuery, *params.State); err != nil {
-				return nil, err
-			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-				return nil, err
-			} else {
-				for k, v := range parsed {
-					for _, v2 := range v {
-						queryValues.Add(k, v2)
-					}
-				}
-			}
-
-		}
-
-		if params.CodeChallenge != nil {
-
-			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "code_challenge", runtime.ParamLocationQuery, *params.CodeChallenge); err != nil {
-				return nil, err
-			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-				return nil, err
-			} else {
-				for k, v := range parsed {
-					for _, v2 := range v {
-						queryValues.Add(k, v2)
-					}
-				}
-			}
-
-		}
-
-		if params.CodeChallengeMethod != nil {
-
-			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "code_challenge_method", runtime.ParamLocationQuery, *params.CodeChallengeMethod); err != nil {
-				return nil, err
-			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-				return nil, err
-			} else {
-				for k, v := range parsed {
-					for _, v2 := range v {
-						queryValues.Add(k, v2)
-					}
-				}
-			}
-
-		}
-
-		queryURL.RawQuery = queryValues.Encode()
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewTokenRequestWithFormdataBody calls the generic Token builder with application/x-www-form-urlencoded body
-func NewTokenRequestWithFormdataBody(server string, body TokenFormdataRequestBody) (*http.Request, error) {
+// NewVendGoogleWorkspaceTokenRequest calls the generic VendGoogleWorkspaceToken builder with application/json body
+func NewVendGoogleWorkspaceTokenRequest(server string, body VendGoogleWorkspaceTokenJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
-	bodyStr, err := runtime.MarshalForm(body, nil)
+	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	bodyReader = strings.NewReader(bodyStr.Encode())
-	return NewTokenRequestWithBody(server, "application/x-www-form-urlencoded", bodyReader)
+	bodyReader = bytes.NewReader(buf)
+	return NewVendGoogleWorkspaceTokenRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewTokenRequestWithBody generates requests for Token with any type of body
-func NewTokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// NewVendGoogleWorkspaceTokenRequestWithBody generates requests for VendGoogleWorkspaceToken with any type of body
+func NewVendGoogleWorkspaceTokenRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1267,7 +1734,7 @@ func NewTokenRequestWithBody(server string, contentType string, body io.Reader) 
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/oauth/token")
+	operationPath := fmt.Sprintf("/api/google-workspace/v1/token")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -1287,35 +1754,19 @@ func NewTokenRequestWithBody(server string, contentType string, body io.Reader) 
 	return req, nil
 }
 
-// NewUserinfoGetRequest generates requests for UserinfoGet
-func NewUserinfoGetRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
+// NewCheckRpSessionRequest calls the generic CheckRpSession builder with application/json body
+func NewCheckRpSessionRequest(server string, body CheckRpSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-
-	operationPath := fmt.Sprintf("/userinfo")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckRpSessionRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewUserinfoPostRequest generates requests for UserinfoPost
-func NewUserinfoPostRequest(server string) (*http.Request, error) {
+// NewCheckRpSessionRequestWithBody generates requests for CheckRpSession with any type of body
+func NewCheckRpSessionRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1323,7 +1774,7 @@ func NewUserinfoPostRequest(server string) (*http.Request, error) {
 		return nil, err
 	}
 
-	operationPath := fmt.Sprintf("/userinfo")
+	operationPath := fmt.Sprintf("/api/rp/v1/session")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -1333,10 +1784,12 @@ func NewUserinfoPostRequest(server string) (*http.Request, error) {
 		return nil, err
 	}
 
-	req, err := http.NewRequest("POST", queryURL.String(), nil)
+	req, err := http.NewRequest("POST", queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -1390,6 +1843,9 @@ type ClientWithResponsesInterface interface {
 	// OpenidConfigurationWithResponse request
 	OpenidConfigurationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*OpenidConfigurationResponse, error)
 
+	// AuthorizeWithResponse request
+	AuthorizeWithResponse(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*AuthorizeResponse, error)
+
 	// RotateOAuthClientSecretWithBodyWithResponse request with any body
 	RotateOAuthClientSecretWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateOAuthClientSecretResponse, error)
 
@@ -1405,39 +1861,58 @@ type ClientWithResponsesInterface interface {
 
 	DeleteOAuthClientWithResponse(ctx context.Context, body DeleteOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*DeleteOAuthClientResponse, error)
 
+	// DeviceAuthorizationWithBodyWithResponse request with any body
+	DeviceAuthorizationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeviceAuthorizationResponse, error)
+
+	DeviceAuthorizationWithFormdataBodyWithResponse(ctx context.Context, body DeviceAuthorizationFormdataRequestBody, reqEditors ...RequestEditorFn) (*DeviceAuthorizationResponse, error)
+
 	// GetOAuthClientWithResponse request
 	GetOAuthClientWithResponse(ctx context.Context, params *GetOAuthClientParams, reqEditors ...RequestEditorFn) (*GetOAuthClientResponse, error)
 
 	// ListOAuthClientsWithResponse request
 	ListOAuthClientsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListOAuthClientsResponse, error)
 
-	// UpdateOAuthClientWithBodyWithResponse request with any body
-	UpdateOAuthClientWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error)
+	// IntrospectWithBodyWithResponse request with any body
+	IntrospectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IntrospectResponse, error)
 
-	UpdateOAuthClientWithResponse(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error)
+	IntrospectWithFormdataBodyWithResponse(ctx context.Context, body IntrospectFormdataRequestBody, reqEditors ...RequestEditorFn) (*IntrospectResponse, error)
 
-	// ListChapterDirectoryWithResponse request
-	ListChapterDirectoryWithResponse(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*ListChapterDirectoryResponse, error)
+	// RevokeWithBodyWithResponse request with any body
+	RevokeWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeResponse, error)
 
-	// LogoutCliWithResponse request
-	LogoutCliWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*LogoutCliResponse, error)
-
-	// GetCliIdentityWithResponse request
-	GetCliIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCliIdentityResponse, error)
-
-	// AuthorizeWithResponse request
-	AuthorizeWithResponse(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*AuthorizeResponse, error)
+	RevokeWithFormdataBodyWithResponse(ctx context.Context, body RevokeFormdataRequestBody, reqEditors ...RequestEditorFn) (*RevokeResponse, error)
 
 	// TokenWithBodyWithResponse request with any body
 	TokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TokenResponse, error)
 
 	TokenWithFormdataBodyWithResponse(ctx context.Context, body TokenFormdataRequestBody, reqEditors ...RequestEditorFn) (*TokenResponse, error)
 
+	// UpdateOAuthClientWithBodyWithResponse request with any body
+	UpdateOAuthClientWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error)
+
+	UpdateOAuthClientWithResponse(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error)
+
 	// UserinfoGetWithResponse request
 	UserinfoGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UserinfoGetResponse, error)
 
 	// UserinfoPostWithResponse request
 	UserinfoPostWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UserinfoPostResponse, error)
+
+	// ListChapterDirectoryWithResponse request
+	ListChapterDirectoryWithResponse(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*ListChapterDirectoryResponse, error)
+
+	// GetCliIdentityWithResponse request
+	GetCliIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCliIdentityResponse, error)
+
+	// VendGoogleWorkspaceTokenWithBodyWithResponse request with any body
+	VendGoogleWorkspaceTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VendGoogleWorkspaceTokenResponse, error)
+
+	VendGoogleWorkspaceTokenWithResponse(ctx context.Context, body VendGoogleWorkspaceTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*VendGoogleWorkspaceTokenResponse, error)
+
+	// CheckRpSessionWithBodyWithResponse request with any body
+	CheckRpSessionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckRpSessionResponse, error)
+
+	CheckRpSessionWithResponse(ctx context.Context, body CheckRpSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckRpSessionResponse, error)
 }
 
 type OauthAuthorizationServerMetadataResponse struct {
@@ -1476,6 +1951,27 @@ func (r OpenidConfigurationResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r OpenidConfigurationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AuthorizeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r AuthorizeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AuthorizeResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1551,6 +2047,30 @@ func (r DeleteOAuthClientResponse) StatusCode() int {
 	return 0
 }
 
+type DeviceAuthorizationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *DeviceAuthorization
+	JSON400      *BadRequest
+	JSON429      *Failure
+}
+
+// Status returns HTTPResponse.Status
+func (r DeviceAuthorizationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeviceAuthorizationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetOAuthClientResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1595,6 +2115,81 @@ func (r ListOAuthClientsResponse) StatusCode() int {
 	return 0
 }
 
+type IntrospectResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		Active   bool    `json:"active"`
+		ClientId *string `json:"client_id,omitempty"`
+		Exp      *int    `json:"exp,omitempty"`
+		Scope    *string `json:"scope,omitempty"`
+		Sid      *string `json:"sid,omitempty"`
+		Sub      *string `json:"sub,omitempty"`
+	}
+	JSON401 *Unauthorized
+}
+
+// Status returns HTTPResponse.Status
+func (r IntrospectResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r IntrospectResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RevokeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type TokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON400      *BadRequest
+}
+
+// Status returns HTTPResponse.Status
+func (r TokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type UpdateOAuthClientResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1617,6 +2212,52 @@ func (r UpdateOAuthClientResponse) StatusCode() int {
 	return 0
 }
 
+type UserinfoGetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *UserInfo
+	JSON401      *Unauthorized
+}
+
+// Status returns HTTPResponse.Status
+func (r UserinfoGetResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UserinfoGetResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UserinfoPostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *UserInfo
+	JSON401      *Unauthorized
+}
+
+// Status returns HTTPResponse.Status
+func (r UserinfoPostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UserinfoPostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListChapterDirectoryResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1633,28 +2274,6 @@ func (r ListChapterDirectoryResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListChapterDirectoryResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type LogoutCliResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON401      *Unauthorized
-}
-
-// Status returns HTTPResponse.Status
-func (r LogoutCliResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r LogoutCliResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1684,35 +2303,20 @@ func (r GetCliIdentityResponse) StatusCode() int {
 	return 0
 }
 
-type AuthorizeResponse struct {
+type VendGoogleWorkspaceTokenResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-}
-
-// Status returns HTTPResponse.Status
-func (r AuthorizeResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r AuthorizeResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type TokenResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
+	JSON200      *GoogleWorkspaceToken
 	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON403      *Failure
+	JSON404      *Failure
+	JSON429      *Failure
+	JSON502      *Failure
 }
 
 // Status returns HTTPResponse.Status
-func (r TokenResponse) Status() string {
+func (r VendGoogleWorkspaceTokenResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -1720,21 +2324,23 @@ func (r TokenResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r TokenResponse) StatusCode() int {
+func (r VendGoogleWorkspaceTokenResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
 	return 0
 }
 
-type UserinfoGetResponse struct {
+type CheckRpSessionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON200      *RpSession
+	JSON400      *BadRequest
 	JSON401      *Unauthorized
 }
 
 // Status returns HTTPResponse.Status
-func (r UserinfoGetResponse) Status() string {
+func (r CheckRpSessionResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -1742,29 +2348,7 @@ func (r UserinfoGetResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r UserinfoGetResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type UserinfoPostResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON401      *Unauthorized
-}
-
-// Status returns HTTPResponse.Status
-func (r UserinfoPostResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r UserinfoPostResponse) StatusCode() int {
+func (r CheckRpSessionResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -1787,6 +2371,15 @@ func (c *ClientWithResponses) OpenidConfigurationWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseOpenidConfigurationResponse(rsp)
+}
+
+// AuthorizeWithResponse request returning *AuthorizeResponse
+func (c *ClientWithResponses) AuthorizeWithResponse(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*AuthorizeResponse, error) {
+	rsp, err := c.Authorize(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAuthorizeResponse(rsp)
 }
 
 // RotateOAuthClientSecretWithBodyWithResponse request with arbitrary body returning *RotateOAuthClientSecretResponse
@@ -1840,6 +2433,23 @@ func (c *ClientWithResponses) DeleteOAuthClientWithResponse(ctx context.Context,
 	return ParseDeleteOAuthClientResponse(rsp)
 }
 
+// DeviceAuthorizationWithBodyWithResponse request with arbitrary body returning *DeviceAuthorizationResponse
+func (c *ClientWithResponses) DeviceAuthorizationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeviceAuthorizationResponse, error) {
+	rsp, err := c.DeviceAuthorizationWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeviceAuthorizationResponse(rsp)
+}
+
+func (c *ClientWithResponses) DeviceAuthorizationWithFormdataBodyWithResponse(ctx context.Context, body DeviceAuthorizationFormdataRequestBody, reqEditors ...RequestEditorFn) (*DeviceAuthorizationResponse, error) {
+	rsp, err := c.DeviceAuthorizationWithFormdataBody(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeviceAuthorizationResponse(rsp)
+}
+
 // GetOAuthClientWithResponse request returning *GetOAuthClientResponse
 func (c *ClientWithResponses) GetOAuthClientWithResponse(ctx context.Context, params *GetOAuthClientParams, reqEditors ...RequestEditorFn) (*GetOAuthClientResponse, error) {
 	rsp, err := c.GetOAuthClient(ctx, params, reqEditors...)
@@ -1858,57 +2468,38 @@ func (c *ClientWithResponses) ListOAuthClientsWithResponse(ctx context.Context, 
 	return ParseListOAuthClientsResponse(rsp)
 }
 
-// UpdateOAuthClientWithBodyWithResponse request with arbitrary body returning *UpdateOAuthClientResponse
-func (c *ClientWithResponses) UpdateOAuthClientWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error) {
-	rsp, err := c.UpdateOAuthClientWithBody(ctx, contentType, body, reqEditors...)
+// IntrospectWithBodyWithResponse request with arbitrary body returning *IntrospectResponse
+func (c *ClientWithResponses) IntrospectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IntrospectResponse, error) {
+	rsp, err := c.IntrospectWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseUpdateOAuthClientResponse(rsp)
+	return ParseIntrospectResponse(rsp)
 }
 
-func (c *ClientWithResponses) UpdateOAuthClientWithResponse(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error) {
-	rsp, err := c.UpdateOAuthClient(ctx, body, reqEditors...)
+func (c *ClientWithResponses) IntrospectWithFormdataBodyWithResponse(ctx context.Context, body IntrospectFormdataRequestBody, reqEditors ...RequestEditorFn) (*IntrospectResponse, error) {
+	rsp, err := c.IntrospectWithFormdataBody(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseUpdateOAuthClientResponse(rsp)
+	return ParseIntrospectResponse(rsp)
 }
 
-// ListChapterDirectoryWithResponse request returning *ListChapterDirectoryResponse
-func (c *ClientWithResponses) ListChapterDirectoryWithResponse(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*ListChapterDirectoryResponse, error) {
-	rsp, err := c.ListChapterDirectory(ctx, params, reqEditors...)
+// RevokeWithBodyWithResponse request with arbitrary body returning *RevokeResponse
+func (c *ClientWithResponses) RevokeWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeResponse, error) {
+	rsp, err := c.RevokeWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseListChapterDirectoryResponse(rsp)
+	return ParseRevokeResponse(rsp)
 }
 
-// LogoutCliWithResponse request returning *LogoutCliResponse
-func (c *ClientWithResponses) LogoutCliWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*LogoutCliResponse, error) {
-	rsp, err := c.LogoutCli(ctx, reqEditors...)
+func (c *ClientWithResponses) RevokeWithFormdataBodyWithResponse(ctx context.Context, body RevokeFormdataRequestBody, reqEditors ...RequestEditorFn) (*RevokeResponse, error) {
+	rsp, err := c.RevokeWithFormdataBody(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseLogoutCliResponse(rsp)
-}
-
-// GetCliIdentityWithResponse request returning *GetCliIdentityResponse
-func (c *ClientWithResponses) GetCliIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCliIdentityResponse, error) {
-	rsp, err := c.GetCliIdentity(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetCliIdentityResponse(rsp)
-}
-
-// AuthorizeWithResponse request returning *AuthorizeResponse
-func (c *ClientWithResponses) AuthorizeWithResponse(ctx context.Context, params *AuthorizeParams, reqEditors ...RequestEditorFn) (*AuthorizeResponse, error) {
-	rsp, err := c.Authorize(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAuthorizeResponse(rsp)
+	return ParseRevokeResponse(rsp)
 }
 
 // TokenWithBodyWithResponse request with arbitrary body returning *TokenResponse
@@ -1928,6 +2519,23 @@ func (c *ClientWithResponses) TokenWithFormdataBodyWithResponse(ctx context.Cont
 	return ParseTokenResponse(rsp)
 }
 
+// UpdateOAuthClientWithBodyWithResponse request with arbitrary body returning *UpdateOAuthClientResponse
+func (c *ClientWithResponses) UpdateOAuthClientWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error) {
+	rsp, err := c.UpdateOAuthClientWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateOAuthClientResponse(rsp)
+}
+
+func (c *ClientWithResponses) UpdateOAuthClientWithResponse(ctx context.Context, body UpdateOAuthClientJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateOAuthClientResponse, error) {
+	rsp, err := c.UpdateOAuthClient(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateOAuthClientResponse(rsp)
+}
+
 // UserinfoGetWithResponse request returning *UserinfoGetResponse
 func (c *ClientWithResponses) UserinfoGetWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*UserinfoGetResponse, error) {
 	rsp, err := c.UserinfoGet(ctx, reqEditors...)
@@ -1944,6 +2552,58 @@ func (c *ClientWithResponses) UserinfoPostWithResponse(ctx context.Context, reqE
 		return nil, err
 	}
 	return ParseUserinfoPostResponse(rsp)
+}
+
+// ListChapterDirectoryWithResponse request returning *ListChapterDirectoryResponse
+func (c *ClientWithResponses) ListChapterDirectoryWithResponse(ctx context.Context, params *ListChapterDirectoryParams, reqEditors ...RequestEditorFn) (*ListChapterDirectoryResponse, error) {
+	rsp, err := c.ListChapterDirectory(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListChapterDirectoryResponse(rsp)
+}
+
+// GetCliIdentityWithResponse request returning *GetCliIdentityResponse
+func (c *ClientWithResponses) GetCliIdentityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCliIdentityResponse, error) {
+	rsp, err := c.GetCliIdentity(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCliIdentityResponse(rsp)
+}
+
+// VendGoogleWorkspaceTokenWithBodyWithResponse request with arbitrary body returning *VendGoogleWorkspaceTokenResponse
+func (c *ClientWithResponses) VendGoogleWorkspaceTokenWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VendGoogleWorkspaceTokenResponse, error) {
+	rsp, err := c.VendGoogleWorkspaceTokenWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVendGoogleWorkspaceTokenResponse(rsp)
+}
+
+func (c *ClientWithResponses) VendGoogleWorkspaceTokenWithResponse(ctx context.Context, body VendGoogleWorkspaceTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*VendGoogleWorkspaceTokenResponse, error) {
+	rsp, err := c.VendGoogleWorkspaceToken(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseVendGoogleWorkspaceTokenResponse(rsp)
+}
+
+// CheckRpSessionWithBodyWithResponse request with arbitrary body returning *CheckRpSessionResponse
+func (c *ClientWithResponses) CheckRpSessionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckRpSessionResponse, error) {
+	rsp, err := c.CheckRpSessionWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckRpSessionResponse(rsp)
+}
+
+func (c *ClientWithResponses) CheckRpSessionWithResponse(ctx context.Context, body CheckRpSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckRpSessionResponse, error) {
+	rsp, err := c.CheckRpSession(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckRpSessionResponse(rsp)
 }
 
 // ParseOauthAuthorizationServerMetadataResponse parses an HTTP response from a OauthAuthorizationServerMetadataWithResponse call
@@ -1971,6 +2631,22 @@ func ParseOpenidConfigurationResponse(rsp *http.Response) (*OpenidConfigurationR
 	}
 
 	response := &OpenidConfigurationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseAuthorizeResponse parses an HTTP response from a AuthorizeWithResponse call
+func ParseAuthorizeResponse(rsp *http.Response) (*AuthorizeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AuthorizeResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -2065,6 +2741,46 @@ func ParseDeleteOAuthClientResponse(rsp *http.Response) (*DeleteOAuthClientRespo
 	return response, nil
 }
 
+// ParseDeviceAuthorizationResponse parses an HTTP response from a DeviceAuthorizationWithResponse call
+func ParseDeviceAuthorizationResponse(rsp *http.Response) (*DeviceAuthorizationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeviceAuthorizationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DeviceAuthorization
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOAuthClientResponse parses an HTTP response from a GetOAuthClientWithResponse call
 func ParseGetOAuthClientResponse(rsp *http.Response) (*GetOAuthClientResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2117,6 +2833,105 @@ func ParseListOAuthClientsResponse(rsp *http.Response) (*ListOAuthClientsRespons
 	return response, nil
 }
 
+// ParseIntrospectResponse parses an HTTP response from a IntrospectWithResponse call
+func ParseIntrospectResponse(rsp *http.Response) (*IntrospectResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &IntrospectResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Active   bool    `json:"active"`
+			ClientId *string `json:"client_id,omitempty"`
+			Exp      *int    `json:"exp,omitempty"`
+			Scope    *string `json:"scope,omitempty"`
+			Sid      *string `json:"sid,omitempty"`
+			Sub      *string `json:"sub,omitempty"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeResponse parses an HTTP response from a RevokeWithResponse call
+func ParseRevokeResponse(rsp *http.Response) (*RevokeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTokenResponse parses an HTTP response from a TokenWithResponse call
+func ParseTokenResponse(rsp *http.Response) (*TokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseUpdateOAuthClientResponse parses an HTTP response from a UpdateOAuthClientWithResponse call
 func ParseUpdateOAuthClientResponse(rsp *http.Response) (*UpdateOAuthClientResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2143,6 +2958,72 @@ func ParseUpdateOAuthClientResponse(rsp *http.Response) (*UpdateOAuthClientRespo
 	return response, nil
 }
 
+// ParseUserinfoGetResponse parses an HTTP response from a UserinfoGetWithResponse call
+func ParseUserinfoGetResponse(rsp *http.Response) (*UserinfoGetResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UserinfoGetResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UserInfo
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUserinfoPostResponse parses an HTTP response from a UserinfoPostWithResponse call
+func ParseUserinfoPostResponse(rsp *http.Response) (*UserinfoPostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UserinfoPostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UserInfo
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthorized
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListChapterDirectoryResponse parses an HTTP response from a ListChapterDirectoryWithResponse call
 func ParseListChapterDirectoryResponse(rsp *http.Response) (*ListChapterDirectoryResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2163,32 +3044,6 @@ func ParseListChapterDirectoryResponse(rsp *http.Response) (*ListChapterDirector
 			return nil, err
 		}
 		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseLogoutCliResponse parses an HTTP response from a LogoutCliWithResponse call
-func ParseLogoutCliResponse(rsp *http.Response) (*LogoutCliResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &LogoutCliResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthorized
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
 
 	}
 
@@ -2228,36 +3083,27 @@ func ParseGetCliIdentityResponse(rsp *http.Response) (*GetCliIdentityResponse, e
 	return response, nil
 }
 
-// ParseAuthorizeResponse parses an HTTP response from a AuthorizeWithResponse call
-func ParseAuthorizeResponse(rsp *http.Response) (*AuthorizeResponse, error) {
+// ParseVendGoogleWorkspaceTokenResponse parses an HTTP response from a VendGoogleWorkspaceTokenWithResponse call
+func ParseVendGoogleWorkspaceTokenResponse(rsp *http.Response) (*VendGoogleWorkspaceTokenResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &AuthorizeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	return response, nil
-}
-
-// ParseTokenResponse parses an HTTP response from a TokenWithResponse call
-func ParseTokenResponse(rsp *http.Response) (*TokenResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &TokenResponse{
+	response := &VendGoogleWorkspaceTokenResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GoogleWorkspaceToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
 		var dest BadRequest
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -2265,25 +3111,6 @@ func ParseTokenResponse(rsp *http.Response) (*TokenResponse, error) {
 		}
 		response.JSON400 = &dest
 
-	}
-
-	return response, nil
-}
-
-// ParseUserinfoGetResponse parses an HTTP response from a UserinfoGetWithResponse call
-func ParseUserinfoGetResponse(rsp *http.Response) (*UserinfoGetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UserinfoGetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthorized
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -2291,25 +3118,67 @@ func ParseUserinfoGetResponse(rsp *http.Response) (*UserinfoGetResponse, error) 
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Failure
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
 	}
 
 	return response, nil
 }
 
-// ParseUserinfoPostResponse parses an HTTP response from a UserinfoPostWithResponse call
-func ParseUserinfoPostResponse(rsp *http.Response) (*UserinfoPostResponse, error) {
+// ParseCheckRpSessionResponse parses an HTTP response from a CheckRpSessionWithResponse call
+func ParseCheckRpSessionResponse(rsp *http.Response) (*CheckRpSessionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &UserinfoPostResponse{
+	response := &CheckRpSessionResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RpSession
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthorized
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
