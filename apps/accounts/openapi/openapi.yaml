@@ -1,8 +1,11 @@
 openapi: 3.0.3
 info:
   title: GDG Japan Accounts API
-  version: 1.0.0
-  description: Public OAuth/OIDC and chapter-directory contract. Existing endpoints are preserved.
+  version: 1.1.0
+  description: >-
+    OAuth/OIDC, first-party session, CLI identity, Google Workspace token, and chapter-directory
+    contract. OIDC clients take the endpoint URLs from discovery. Operations marked deprecated only
+    keep existing callers working; do not add callers to them.
 servers:
   - url: https://accounts.gdgs.jp
 paths:
@@ -10,18 +13,26 @@ paths:
     $ref: ./paths/openid-configuration.yaml
   /.well-known/oauth-authorization-server:
     $ref: ./paths/oauth-authorization-server.yaml
-  /authorize:
+  /api/auth/oauth2/authorize:
     $ref: ./paths/authorize.yaml
-  /oauth/token:
+  /api/auth/oauth2/token:
     $ref: ./paths/token.yaml
-  /userinfo:
+  /api/auth/oauth2/device_authorization:
+    $ref: ./paths/device-authorization.yaml
+  /api/auth/oauth2/userinfo:
     $ref: ./paths/userinfo.yaml
-  /api/chapters/directory:
-    $ref: ./paths/chapter-directory.yaml
-  /api/cli/logout:
-    $ref: ./paths/cli-logout.yaml
+  /api/auth/oauth2/introspect:
+    $ref: ./paths/introspect.yaml
+  /api/auth/oauth2/revoke:
+    $ref: ./paths/revoke.yaml
+  /api/rp/v1/session:
+    $ref: ./paths/rp-session.yaml
   /api/cli/v1/identity:
     $ref: ./paths/cli-identity.yaml
+  /api/google-workspace/v1/token:
+    $ref: ./paths/google-workspace-token.yaml
+  /api/chapters/directory:
+    $ref: ./paths/chapter-directory.yaml
   /api/auth/oauth2/create-client:
     $ref: ./paths/oauth-clients.yaml#/createClient
   /api/auth/oauth2/get-client:
@@ -34,6 +45,16 @@ paths:
     $ref: ./paths/oauth-clients.yaml#/rotateClientSecret
   /api/auth/oauth2/delete-client:
     $ref: ./paths/oauth-clients.yaml#/deleteClient
+  /authorize:
+    $ref: ./paths/deprecated.yaml#/authorize
+  /oauth/token:
+    $ref: ./paths/deprecated.yaml#/token
+  /userinfo:
+    $ref: ./paths/deprecated.yaml#/userinfo
+  /api/cli/logout:
+    $ref: ./paths/deprecated.yaml#/cliLogout
+  /api/agents/google-workspace-token:
+    $ref: ./paths/deprecated.yaml#/googleWorkspaceToken
 components:
   schemas:
     $ref: ./components/schemas/index.yaml

@@ -8,8 +8,8 @@ import { AppShell } from "~/layouts/app-shell";
 import type { Route } from "./+types/settings";
 
 const candidateSearchErrors: Record<NonNullable<ContributorCandidateSearch["error"]>, string> = {
-  accounts_sign_in_required:
-    "ユーザー検索を使うには、もう一度サインインしてください。メールアドレスを入力すれば追加できます。",
+  accounts_search_forbidden:
+    "Accounts でオーガナイザーまたは管理者と確認できず、ユーザーを検索できませんでした。メールアドレスを入力すれば追加できます。",
   accounts_search_failed:
     "ユーザーを検索できませんでした。メールアドレスを入力すれば追加できます。",
 };

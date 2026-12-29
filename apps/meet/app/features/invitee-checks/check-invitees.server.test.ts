@@ -100,7 +100,7 @@ function createTestDb(
 async function createEnvFixture(
   options: {
     oidcSubject?: string | null;
-    listRegisteredEmails?: ReturnType<typeof vi.fn>;
+    findUsersByEmail?: ReturnType<typeof vi.fn>;
   } = {},
 ) {
   const encrypted = await encryptRefreshToken(
@@ -123,8 +123,8 @@ async function createEnvFixture(
     last_error: null,
   };
   const { raw, db } = createTestDb(connection, { oidcSubject: options.oidcSubject });
-  const listRegisteredEmails =
-    options.listRegisteredEmails ?? vi.fn().mockResolvedValue({ ok: true, emails: [] });
+  const findUsersByEmail =
+    options.findUsersByEmail ?? vi.fn().mockResolvedValue({ ok: true, users: [] });
 
   const env = {
     DB: db,
@@ -132,10 +132,10 @@ async function createEnvFixture(
     GOOGLE_CLIENT_SECRET: "google-client-secret",
     GOOGLE_TOKEN_ENCRYPTION_KEY: TEST_KEY,
     GOOGLE_HOST_EMAIL: HOST_EMAIL,
-    ACCOUNTS_DIRECTORY: { listRegisteredEmails },
+    ACCOUNTS_DIRECTORY: { findUsersByEmail },
   } as unknown as Env;
 
-  return { env, raw, listRegisteredEmails };
+  return { env, raw, findUsersByEmail };
 }
 
 beforeEach(() => {
@@ -148,11 +148,11 @@ afterEach(() => {
 
 describe("findUnshareableInvitees", () => {
   it("キャッシュの ok（30 日以内）をスキップし、unshareable は登録済み・userId ありでも確かめ直して拒否する", async () => {
-    const listRegisteredEmails = vi.fn().mockResolvedValue({
+    const findUsersByEmail = vi.fn().mockResolvedValue({
       ok: true,
-      emails: ["cached-bad@example.com"],
+      users: [{ emailNormalized: "cached-bad@example.com", image: null }],
     });
-    const { env, raw } = await createEnvFixture({ listRegisteredEmails });
+    const { env, raw } = await createEnvFixture({ findUsersByEmail });
 
     raw
       .prepare(
@@ -233,7 +233,7 @@ describe("findUnshareableInvitees", () => {
     expect(formatUnshareableInviteesError(unshareable)).toBe(
       "Google アカウントとして共有できないメールアドレスが含まれています: Cached-Bad@example.com。アドレスを確認するか、招待先から外してください。",
     );
-    expect(listRegisteredEmails).not.toHaveBeenCalled();
+    expect(findUsersByEmail).not.toHaveBeenCalled();
     expect(probedEmails).toEqual(["Cached-Bad@example.com"]);
   });
 
@@ -302,11 +302,11 @@ describe("findUnshareableInvitees", () => {
   });
 
   it("userId ありと Accounts 登録済みアドレスは Drive 確認をスキップし、30 日超の ok キャッシュは再確認する", async () => {
-    const listRegisteredEmails = vi.fn().mockResolvedValue({
+    const findUsersByEmail = vi.fn().mockResolvedValue({
       ok: true,
-      emails: ["registered@example.com"],
+      users: [{ emailNormalized: "registered@example.com", image: null }],
     });
-    const { env, raw } = await createEnvFixture({ listRegisteredEmails });
+    const { env, raw } = await createEnvFixture({ findUsersByEmail });
 
     raw
       .prepare(
@@ -362,8 +362,8 @@ describe("findUnshareableInvitees", () => {
     );
 
     expect(unshareable).toEqual([]);
-    expect(listRegisteredEmails).toHaveBeenCalledWith({
-      actorUserId: "accounts-u-actor",
+    expect(findUsersByEmail).toHaveBeenCalledWith({
+      actorSub: "accounts-u-actor",
       emails: ["registered@example.com", "stale-ok@example.com"],
     });
     expect(probedEmails).toEqual(["Stale-Ok@example.com"]);
@@ -382,8 +382,8 @@ describe("findUnshareableInvitees", () => {
   });
 
   it("RPC が失敗（不明）時は Drive で確認し、確認用ファイル作成・400 拒否・権限削除を行う", async () => {
-    const listRegisteredEmails = vi.fn().mockRejectedValue(new Error("RPC unavailable"));
-    const { env, raw } = await createEnvFixture({ listRegisteredEmails });
+    const findUsersByEmail = vi.fn().mockRejectedValue(new Error("RPC unavailable"));
+    const { env, raw } = await createEnvFixture({ findUsersByEmail });
 
     const calls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

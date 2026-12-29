@@ -1,0 +1,25 @@
+post:
+  operationId: revoke
+  summary: RFC 7009 token revocation
+  description: >-
+    Revoking a refresh token also deletes the access tokens issued with it. An unknown or already
+    revoked refresh token answers 400, unlike RFC 7009, and presenting a revoked one counts as token
+    replay, which ends every login the user has with that client. Do not retry a completed
+    revocation. Confidential clients authenticate with HTTP Basic; the public gdg-cli client sends
+    client_id in the form.
+  security: [{ clientBasic: [] }, {}]
+  requestBody:
+    required: true
+    content:
+      application/x-www-form-urlencoded:
+        schema:
+          type: object
+          required: [token]
+          properties:
+            token: { type: string }
+            token_type_hint: { type: string, enum: [access_token, refresh_token] }
+            client_id: { type: string }
+  responses:
+    '200': { description: Token revoked }
+    '400': { $ref: ../components/responses/index.yaml#/BadRequest }
+    '401': { $ref: ../components/responses/index.yaml#/Unauthorized }

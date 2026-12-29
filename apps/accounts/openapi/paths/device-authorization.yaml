@@ -1,0 +1,22 @@
+post:
+  operationId: deviceAuthorization
+  summary: Start an RFC 8628 device login
+  description: Only clients registered with the device_code grant may call this.
+  requestBody:
+    required: true
+    content:
+      application/x-www-form-urlencoded:
+        schema:
+          type: object
+          required: [client_id]
+          properties:
+            client_id: { type: string }
+            scope: { type: string }
+  responses:
+    '200':
+      description: Device and user codes
+      content:
+        application/json:
+          schema: { $ref: ../components/schemas/index.yaml#/DeviceAuthorization }
+    '400': { $ref: ../components/responses/index.yaml#/BadRequest }
+    '429': { $ref: ../components/responses/index.yaml#/Failure }

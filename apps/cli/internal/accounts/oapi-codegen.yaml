@@ -2,4 +2,12 @@ package: accounts
 generate:
   models: true
   client: true
+output-options:
+  exclude-operation-ids:
+    - deprecatedAuthorize
+    - deprecatedToken
+    - deprecatedUserinfoGet
+    - deprecatedUserinfoPost
+    - deprecatedCliLogout
+    - deprecatedGoogleWorkspaceToken
 output: openapi.gen.go

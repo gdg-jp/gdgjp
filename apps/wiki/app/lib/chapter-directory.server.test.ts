@@ -1,52 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadChapterDirectory } from "./chapter-directory.server";
 
-function accounts(response: Response) {
-  return { fetch: vi.fn().mockResolvedValue(response) };
-}
-
 describe("loadChapterDirectory", () => {
-  it("parses the directory through the Accounts service binding", async () => {
-    const binding = accounts(
-      Response.json({
-        chapters: [
-          { id: "1", slug: "tokyo", name: "GDG Tokyo", kind: "gdg" },
-          { id: "bad", slug: "x", name: "X", kind: "other" },
-        ],
-      }),
-    );
+  it("returns chapters under the string IDs the Wiki stores", async () => {
+    const chapter = { id: "1", slug: "tokyo", name: "GDG Tokyo", kind: "gdg", region: "kanto" };
+    const fetch = vi.fn(async (_input: string) => Response.json({ chapters: [chapter] }));
 
-    const chapters = await loadChapterDirectory({
-      ACCOUNTS_URL: "https://accounts.example",
-      ACCOUNTS: binding,
-    });
-
-    expect(chapters).toEqual([{ id: "1", slug: "tokyo", name: "GDG Tokyo", kind: "gdg" }]);
-    expect(binding.fetch).toHaveBeenCalledWith("https://accounts.example/api/chapters/directory", {
-      headers: { Accept: "application/json" },
-    });
-  });
-
-  it("forwards the search query", async () => {
-    const binding = accounts(Response.json({ chapters: [] }));
-
-    await loadChapterDirectory(
-      { ACCOUNTS_URL: "https://accounts.example", ACCOUNTS: binding },
-      "osa",
-    );
-
-    expect(binding.fetch).toHaveBeenCalledWith(
-      "https://accounts.example/api/chapters/directory?q=osa",
-      { headers: { Accept: "application/json" } },
-    );
-  });
-
-  it("rejects non-OK responses", async () => {
     await expect(
-      loadChapterDirectory({
-        ACCOUNTS_URL: "https://accounts.example",
-        ACCOUNTS: accounts(new Response("nope", { status: 503 })),
-      }),
-    ).rejects.toThrow(/503/);
+      loadChapterDirectory(
+        { ACCOUNTS_URL: "https://accounts.example", ACCOUNTS: { fetch } },
+        "tok",
+      ),
+    ).resolves.toEqual([chapter]);
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://accounts.example/api/chapters/directory?q=tok");
   });
 });

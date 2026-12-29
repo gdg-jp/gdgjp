@@ -17,7 +17,7 @@ import {
   Text,
   Textarea,
 } from "@gdgjp/design-system";
-import type { ChapterSummary } from "~/features/directory/directory";
+import type { ChapterOption } from "~/features/directory/directory";
 import type { CreateMeetingFieldErrors } from "../form";
 import { MAX_COHOSTS, MAX_INVITEES } from "../invitees";
 import type { InviteePreviewCounts, InviteeRole } from "../meeting";
@@ -34,7 +34,7 @@ export type InviteePreviewData =
   | { ok: false; error: string; counts?: InviteePreviewCounts };
 
 export type InviteeSourcesCardProps = {
-  allChapters: ChapterSummary[];
+  allChapters: ChapterOption[];
   additionalChapters: AdditionalChapterDraft[];
   onAddChapterRow: () => void;
   onUpdateChapterRow: (key: string, patch: Partial<Omit<AdditionalChapterDraft, "key">>) => void;

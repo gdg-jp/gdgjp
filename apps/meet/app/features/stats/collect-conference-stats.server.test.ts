@@ -9,6 +9,7 @@ import { collectConferenceStatsJob } from "./collect-conference-stats.server";
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(5)).toString("base64");
 const HOST_EMAIL = "community-support@gdgoc.jp";
 const HOST_GOOGLE_USER_ID = "999000111";
+const TEST_NOW = new Date("2026-11-20T00:00:00.000Z");
 
 function createFakeStatsJobDb(connection: GoogleConnectionRow) {
   const raw = new DatabaseSync(":memory:");
@@ -205,10 +206,13 @@ async function createEnvFixture() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(TEST_NOW);
   resetGoogleAccessTokenCache();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   resetGoogleAccessTokenCache();
 });
 

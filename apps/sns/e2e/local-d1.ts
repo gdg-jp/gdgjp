@@ -11,12 +11,18 @@ const wranglerEntrypoint = resolve(
   typeof wranglerPackage.bin === "string" ? wranglerPackage.bin : wranglerPackage.bin.wrangler,
 );
 
-function execute(sql: string): string {
+const snsDirectory = fileURLToPath(new URL("..", import.meta.url));
+
+function execute(sql: string, database = "gdgjp-sns-db", cwd = snsDirectory): string {
   return execFileSync(
     process.execPath,
-    [wranglerEntrypoint, "d1", "execute", "gdgjp-sns-db", "--local", "--json", "--command", sql],
-    { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", stdio: "pipe" },
+    [wranglerEntrypoint, "d1", "execute", database, "--local", "--json", "--command", sql],
+    { cwd, encoding: "utf8", stdio: "pipe" },
   );
+}
+
+export function runAccountsD1(sql: string): void {
+  execute(sql, "gdgjp-accounts-db", resolve(snsDirectory, "../accounts"));
 }
 
 export function queryLocalD1<T>(sql: string): T[] {

@@ -1,4 +1,4 @@
-import type { MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { DirectoryMember } from "@gdgjp/gdg-lib";
 import { describe, expect, it } from "vitest";
 import {
   MAX_COHOSTS,
@@ -11,13 +11,13 @@ import {
 const HOST_EMAIL = "community-support@gdgoc.jp";
 
 function member(
-  overrides: Partial<MeetDirectoryMember> & {
+  overrides: Partial<DirectoryMember> & {
     userId: string;
     email: string;
     chapterId: number;
     role: "organizer" | "member";
   },
-): MeetDirectoryMember {
+): DirectoryMember {
   return {
     name: overrides.name ?? overrides.userId,
     chapterSlug: overrides.chapterSlug ?? `chapter-${overrides.chapterId}`,

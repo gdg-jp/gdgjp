@@ -36,14 +36,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/authorize": {
+    "/api/auth/oauth2/authorize": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** OAuth 2.0 authorization endpoint */
+        /**
+         * OAuth 2.0 authorization endpoint
+         * @description PKCE with S256 is required.
+         */
         get: operations["authorize"];
         put?: never;
         post?: never;
@@ -53,7 +56,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/oauth/token": {
+    "/api/auth/oauth2/token": {
         parameters: {
             query?: never;
             header?: never;
@@ -62,7 +65,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Exchange an authorization code or refresh token */
+        /**
+         * Exchange an authorization code, refresh token, or approved device code
+         * @description Confidential clients authenticate with HTTP Basic (client_secret_basic). The public gdg-cli client sends client_id in the form instead.
+         */
         post: operations["token"];
         delete?: never;
         options?: never;
@@ -70,40 +76,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/userinfo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["userinfoGet"];
-        put?: never;
-        post: operations["userinfoPost"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chapters/directory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List public chapter metadata */
-        get: operations["listChapterDirectory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/cli/logout": {
+    "/api/auth/oauth2/device_authorization": {
         parameters: {
             query?: never;
             header?: never;
@@ -112,7 +85,86 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["logoutCli"];
+        /**
+         * Start an RFC 8628 device login
+         * @description Only clients registered with the device_code grant may call this.
+         */
+        post: operations["deviceAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/oauth2/userinfo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Claims about the access token's user */
+        get: operations["userinfoGet"];
+        put?: never;
+        /** Claims about the access token's user */
+        post: operations["userinfoPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/oauth2/introspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** RFC 7662 token introspection */
+        post: operations["introspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/oauth2/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * RFC 7009 token revocation
+         * @description Revoking a refresh token also deletes the access tokens issued with it. An unknown or already revoked refresh token answers 400, unlike RFC 7009, and presenting a revoked one counts as token replay, which ends every login the user has with that client. Do not retry a completed revocation. Confidential clients authenticate with HTTP Basic; the public gdg-cli client sends client_id in the form.
+         */
+        post: operations["revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rp/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Live claims for a browser session, for first-party relying parties
+         * @description First-party clients only. Developer-owned clients get 401.
+         */
+        post: operations["checkRpSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -127,6 +179,46 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getCliIdentity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google-workspace/v1/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a linked user's Google Workspace connection for a short-lived access token
+         * @description Only the pre-registered gdgagent-svc identity's gdg-cli token is allowed.
+         */
+        post: operations["vendGoogleWorkspaceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chapters/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List public chapter metadata
+         * @description Public. Chapter IDs are decimal strings here and integers everywhere else.
+         */
+        get: operations["listChapterDirectory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -231,6 +323,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alias of /api/auth/oauth2/authorize
+         * @deprecated
+         * @description Use the authorization_endpoint from discovery.
+         */
+        get: operations["deprecatedAuthorize"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Alias of /api/auth/oauth2/token without the device grant
+         * @deprecated
+         * @description Use the token_endpoint from discovery.
+         */
+        post: operations["deprecatedToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/userinfo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alias of /api/auth/oauth2/userinfo
+         * @deprecated
+         * @description Use the userinfo_endpoint from discovery.
+         */
+        get: operations["deprecatedUserinfoGet"];
+        put?: never;
+        /**
+         * Alias of /api/auth/oauth2/userinfo
+         * @deprecated
+         * @description Use the userinfo_endpoint from discovery.
+         */
+        post: operations["deprecatedUserinfoPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cli/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the presented gdg-cli login
+         * @deprecated
+         * @description Use /api/auth/oauth2/revoke with the refresh token.
+         */
+        post: operations["deprecatedCliLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/google-workspace-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Alias of /api/google-workspace/v1/token
+         * @deprecated
+         * @description Use /api/google-workspace/v1/token.
+         */
+        post: operations["deprecatedGoogleWorkspaceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -239,16 +441,56 @@ export interface components {
             error: string;
             error_description?: string;
         };
-        Chapter: {
-            id: string;
-            slug: string;
-            name: string;
-            kind: string;
-            /** @enum {string} */
-            region: "hokkaido" | "tohoku" | "kanto" | "chubu" | "kansai" | "chugoku" | "shikoku" | "kyushu" | "other";
+        DeviceAuthorization: {
+            device_code: string;
+            user_code: string;
+            /** Format: uri */
+            verification_uri: string;
+            /** Format: uri */
+            verification_uri_complete: string;
+            expires_in: number;
+            interval: number;
         };
-        ChapterDirectory: {
-            chapters: components["schemas"]["Chapter"][];
+        ChapterMembership: {
+            chapterId: number;
+            chapterSlug: string;
+            /** @enum {string} */
+            role: "organizer" | "member";
+        };
+        UserInfo: {
+            sub: string;
+            /** @description Requires the profile scope. */
+            name?: string;
+            /** @description Requires the profile scope. */
+            picture?: string;
+            /** @description Requires the email scope. */
+            email?: string;
+            /** @description Requires the email scope. */
+            email_verified?: boolean;
+            /** @description Active memberships. Requires the https://gdgs.jp/scopes/chapters scope. */
+            "https://gdgs.jp/claims/chapters"?: components["schemas"]["ChapterMembership"][];
+            /** @description Requires the https://gdgs.jp/scopes/chapters scope. */
+            "https://gdgs.jp/claims/is_admin"?: boolean;
+            /** @description The client the access token was issued to. */
+            "https://gdgs.jp/claims/client"?: {
+                id: string;
+                first_party: boolean;
+            };
+        };
+        RpSession: {
+            active: boolean;
+            sub?: string;
+            email?: string;
+            email_verified?: boolean;
+            name?: string;
+            picture?: string | null;
+            "https://gdgs.jp/claims/chapters"?: components["schemas"]["ChapterMembership"][];
+            "https://gdgs.jp/claims/is_admin"?: boolean;
+            /**
+             * Format: int64
+             * @description Unix time in milliseconds.
+             */
+            session_expires_at?: number;
         };
         CliIdentity: {
             user: {
@@ -258,12 +500,27 @@ export interface components {
                 image: string | null;
                 isAdmin: boolean;
             };
-            chapters: {
-                chapterId: number;
-                chapterSlug: string;
-                /** @enum {string} */
-                role: "organizer" | "member";
-            }[];
+            chapters: components["schemas"]["ChapterMembership"][];
+        };
+        GoogleWorkspaceTokenRequest: {
+            /** @description Accounts user ID (sub) of the linked user. */
+            userId: string;
+        };
+        GoogleWorkspaceToken: {
+            access_token: string;
+            expires_in: number;
+        };
+        Chapter: {
+            id: string;
+            slug: string;
+            name: string;
+            /** @enum {string} */
+            kind: "gdg" | "gdgoc";
+            /** @enum {string} */
+            region: "hokkaido" | "tohoku" | "kanto" | "chubu" | "kansai" | "chugoku" | "shikoku" | "kyushu" | "other";
+        };
+        ChapterDirectory: {
+            chapters: components["schemas"]["Chapter"][];
         };
         OAuthClientInput: {
             client_id?: string;
@@ -315,6 +572,15 @@ export interface components {
     responses: {
         /** @description Invalid request input. */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The request could not be completed. */
+        Failure: {
             headers: {
                 [name: string]: unknown;
             };
@@ -385,9 +651,10 @@ export interface operations {
                 redirect_uri: string;
                 response_type: "code";
                 scope: string;
+                code_challenge: string;
+                code_challenge_method: "S256";
                 state?: string;
-                code_challenge?: string;
-                code_challenge_method?: "S256" | "plain";
+                nonce?: string;
             };
             header?: never;
             path?: never;
@@ -415,12 +682,14 @@ export interface operations {
             content: {
                 "application/x-www-form-urlencoded": {
                     /** @enum {string} */
-                    grant_type: "authorization_code" | "refresh_token";
+                    grant_type: "authorization_code" | "refresh_token" | "urn:ietf:params:oauth:grant-type:device_code";
+                    client_id?: string;
                     code?: string;
                     /** Format: uri */
                     redirect_uri?: string;
                     code_verifier?: string;
                     refresh_token?: string;
+                    device_code?: string;
                 };
             };
         };
@@ -433,6 +702,35 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    deviceAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    client_id: string;
+                    scope?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Device and user codes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceAuthorization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["Failure"];
         };
     };
     userinfoGet: {
@@ -449,7 +747,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["UserInfo"];
+                };
             };
             401: components["responses"]["Unauthorized"];
         };
@@ -468,49 +768,104 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["UserInfo"];
+                };
             };
             401: components["responses"]["Unauthorized"];
         };
     };
-    listChapterDirectory: {
-        parameters: {
-            query?: {
-                q?: components["parameters"]["ChapterQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Chapter directory */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChapterDirectory"];
-                };
-            };
-        };
-    };
-    logoutCli: {
+    introspect: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    token: string;
+                    /** @enum {string} */
+                    token_type_hint?: "access_token" | "refresh_token";
+                };
+            };
+        };
+        responses: {
+            /** @description Token state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        active: boolean;
+                        sub?: string;
+                        sid?: string;
+                        client_id?: string;
+                        scope?: string;
+                        exp?: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    token: string;
+                    /** @enum {string} */
+                    token_type_hint?: "access_token" | "refresh_token";
+                    client_id?: string;
+                };
+            };
+        };
         responses: {
             /** @description Token revoked */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    checkRpSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sid: string;
+                    sub: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The session's current state. Claims are present only while active is true. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RpSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -533,6 +888,58 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    vendGoogleWorkspaceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleWorkspaceTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Short-lived Google access token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleWorkspaceToken"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Failure"];
+            404: components["responses"]["Failure"];
+            429: components["responses"]["Failure"];
+            502: components["responses"]["Failure"];
+        };
+    };
+    listChapterDirectory: {
+        parameters: {
+            query?: {
+                q?: components["parameters"]["ChapterQuery"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chapter directory */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterDirectory"];
+                };
+            };
         };
     };
     createOAuthClient: {
@@ -678,6 +1085,125 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    deprecatedAuthorize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the client callback or sign-in page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deprecatedToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OAuth token response as defined by RFC 6749 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    deprecatedUserinfoGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OIDC UserInfo claims */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    deprecatedUserinfoPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OIDC UserInfo claims */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    deprecatedCliLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Token revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    deprecatedGoogleWorkspaceToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleWorkspaceTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Short-lived Google access token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleWorkspaceToken"];
+                };
+            };
+            default: components["responses"]["Failure"];
         };
     };
 }

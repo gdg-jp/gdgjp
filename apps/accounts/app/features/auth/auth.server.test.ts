@@ -324,15 +324,6 @@ describe("accounts auth", () => {
       grantTypes: ["authorization_code", "refresh_token"],
       silenceWarnings: { oauthAuthServerConfig: true, openidConfig: true },
     });
-    expect([...(options?.cachedTrustedClients as Set<string>)]).toEqual([
-      "tinyurl",
-      "wiki",
-      "img",
-      "scheduler",
-      "sns",
-      "agents",
-      "pay",
-    ]);
   });
 
   it("lets only active chapter members manage OAuth clients", async () => {

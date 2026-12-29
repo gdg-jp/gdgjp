@@ -1,10 +1,6 @@
-export type ChapterSummary = {
-  id: number;
-  slug: string;
-  name: string;
-  kind: string;
-  region: string;
-};
+import type { DirectoryChapter } from "@gdgjp/gdg-lib";
+
+export type ChapterOption = Pick<DirectoryChapter, "id" | "slug" | "name">;
 
 const MAX_AVATAR_URL_LENGTH = 2048;
 

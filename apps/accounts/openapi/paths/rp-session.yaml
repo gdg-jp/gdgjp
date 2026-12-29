@@ -1,0 +1,23 @@
+post:
+  operationId: checkRpSession
+  summary: Live claims for a browser session, for first-party relying parties
+  description: First-party clients only. Developer-owned clients get 401.
+  security: [{ clientBasic: [] }]
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [sid, sub]
+          properties:
+            sid: { type: string, minLength: 1 }
+            sub: { type: string, minLength: 1 }
+  responses:
+    '200':
+      description: The session's current state. Claims are present only while active is true.
+      content:
+        application/json:
+          schema: { $ref: ../components/schemas/index.yaml#/RpSession }
+    '400': { $ref: ../components/responses/index.yaml#/BadRequest }
+    '401': { $ref: ../components/responses/index.yaml#/Unauthorized }

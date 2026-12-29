@@ -1,13 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import type {
-  ListChapterMembersInput,
-  ListRegisteredEmailsInput,
-  MeetDirectoryMember,
-  MeetRpcResult,
-  MeetUserAvatar,
-} from "@gdgjp/gdg-lib";
+import type { DirectoryChapter, DirectoryMember, DirectoryService } from "@gdgjp/gdg-lib";
 import { describe, expect, it, vi } from "vitest";
-import type { ChapterSummary } from "./directory";
 import {
   DirectoryError,
   fetchChapterMembers,
@@ -18,20 +11,7 @@ import {
   resolveInviteeAvatars,
 } from "./directory.server";
 
-const SAMPLE_INPUT: ListChapterMembersInput = {
-  actor: {
-    user: {
-      id: "u-1",
-      email: "organizer@example.com",
-      name: "Organizer",
-      image: null,
-      isAdmin: false,
-    },
-    chapters: [{ chapterId: 1, chapterSlug: "gdg-tokyo", role: "organizer" }],
-  },
-  chapterIds: [1, 2],
-  roles: ["organizer"],
-};
+const SAMPLE_INPUT = { chapterIds: [1, 2], roles: ["organizer" as const] };
 
 describe("fetchChaptersDirectory", () => {
   it("parses /api/chapters/directory, converts id to number, and strips non-public fields", async () => {
@@ -61,9 +41,12 @@ describe("fetchChaptersDirectory", () => {
       ACCOUNTS: { fetch: fetchMock },
     } as unknown as Env;
 
-    const chapters: ChapterSummary[] = await fetchChaptersDirectory(env);
+    const chapters: DirectoryChapter[] = await fetchChaptersDirectory(env);
 
-    expect(fetchMock).toHaveBeenCalledWith("https://accounts.gdgs.jp/api/chapters/directory");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://accounts.gdgs.jp/api/chapters/directory",
+      expect.anything(),
+    );
     expect(chapters).toEqual([
       {
         id: 1,
@@ -99,24 +82,6 @@ describe("fetchChaptersDirectory", () => {
       code: "chapters_fetch_failed",
     });
   });
-
-  it("throws DirectoryError when chapter id is not a positive integer", async () => {
-    const env = {
-      ACCOUNTS_URL: "https://accounts.gdgs.jp",
-      ACCOUNTS: {
-        fetch: vi.fn().mockResolvedValue(
-          Response.json({
-            chapters: [{ id: "abc", slug: "bad", name: "Bad", kind: "gdg", region: "other" }],
-          }),
-        ),
-      },
-    } as unknown as Env;
-
-    await expect(fetchChaptersDirectory(env)).rejects.toMatchObject({
-      name: "DirectoryError",
-      code: "invalid_chapters_response",
-    });
-  });
 });
 
 function fakeUserDb(oidcSubject: string | null = "accounts-u-1") {
@@ -143,18 +108,15 @@ function fakeUserDb(oidcSubject: string | null = "accounts-u-1") {
 describe("fetchChapterMembers", () => {
   it("sends the accounts user id (oidc_subject), not the RP-local user id, as the actor", async () => {
     const listChapterMembers = vi
-      .fn<() => Promise<MeetRpcResult<{ members: MeetDirectoryMember[] }>>>()
+      .fn<DirectoryService["listChapterMembers"]>()
       .mockResolvedValue({ ok: true, members: [] });
     const { db, bound } = fakeUserDb("accounts-u-1");
     const env = { DB: db, ACCOUNTS_DIRECTORY: { listChapterMembers } } as unknown as Env;
 
-    await fetchChapterMembers(env, SAMPLE_INPUT);
+    await fetchChapterMembers(env, "u-1", SAMPLE_INPUT);
 
     expect(bound).toEqual([["u-1"]]);
-    expect(listChapterMembers).toHaveBeenCalledWith({
-      ...SAMPLE_INPUT,
-      actor: { ...SAMPLE_INPUT.actor, user: { ...SAMPLE_INPUT.actor.user, id: "accounts-u-1" } },
-    });
+    expect(listChapterMembers).toHaveBeenCalledWith({ ...SAMPLE_INPUT, actorSub: "accounts-u-1" });
   });
 
   it("fails closed with DirectoryError(forbidden) when the user has no oidc_subject", async () => {
@@ -164,7 +126,7 @@ describe("fetchChapterMembers", () => {
       ACCOUNTS_DIRECTORY: { listChapterMembers },
     } as unknown as Env;
 
-    await expect(fetchChapterMembers(env, SAMPLE_INPUT)).rejects.toMatchObject({
+    await expect(fetchChapterMembers(env, "u-1", SAMPLE_INPUT)).rejects.toMatchObject({
       name: "DirectoryError",
       code: "forbidden",
     });
@@ -172,7 +134,7 @@ describe("fetchChapterMembers", () => {
   });
 
   it("returns members when ACCOUNTS_DIRECTORY succeeds", async () => {
-    const expectedMembers: MeetDirectoryMember[] = [
+    const expectedMembers: DirectoryMember[] = [
       {
         userId: "u-1",
         name: "Organizer",
@@ -184,14 +146,14 @@ describe("fetchChapterMembers", () => {
       },
     ];
     const listChapterMembers = vi
-      .fn<() => Promise<MeetRpcResult<{ members: MeetDirectoryMember[] }>>>()
+      .fn<DirectoryService["listChapterMembers"]>()
       .mockResolvedValue({ ok: true, members: expectedMembers });
     const env = {
       DB: fakeUserDb().db,
       ACCOUNTS_DIRECTORY: { listChapterMembers },
     } as unknown as Env;
 
-    const members = await fetchChapterMembers(env, SAMPLE_INPUT);
+    const members = await fetchChapterMembers(env, "u-1", SAMPLE_INPUT);
 
     expect(listChapterMembers).toHaveBeenCalledTimes(1);
     expect(members).toEqual(expectedMembers);
@@ -199,8 +161,8 @@ describe("fetchChapterMembers", () => {
 
   it("throws typed DirectoryError when ACCOUNTS_DIRECTORY returns { ok: false }", async () => {
     const listChapterMembers = vi
-      .fn<() => Promise<MeetRpcResult<{ members: MeetDirectoryMember[] }>>>()
-      .mockResolvedValue({ ok: false, code: "forbidden", message: "no active chapter" });
+      .fn<DirectoryService["listChapterMembers"]>()
+      .mockResolvedValue({ ok: false, code: "forbidden" });
     const env = {
       DB: fakeUserDb().db,
       ACCOUNTS_DIRECTORY: { listChapterMembers },
@@ -208,16 +170,13 @@ describe("fetchChapterMembers", () => {
 
     let caught: unknown;
     try {
-      await fetchChapterMembers(env, SAMPLE_INPUT);
+      await fetchChapterMembers(env, "u-1", SAMPLE_INPUT);
     } catch (error) {
       caught = error;
     }
 
     expect(caught).toBeInstanceOf(DirectoryError);
-    expect(caught).toMatchObject({
-      code: "forbidden",
-      message: "no active chapter",
-    });
+    expect(caught).toMatchObject({ code: "forbidden" });
   });
 
   it("wraps unexpected RPC transport errors into DirectoryError(binding_error)", async () => {
@@ -227,7 +186,7 @@ describe("fetchChapterMembers", () => {
       ACCOUNTS_DIRECTORY: { listChapterMembers },
     } as unknown as Env;
 
-    await expect(fetchChapterMembers(env, SAMPLE_INPUT)).rejects.toMatchObject({
+    await expect(fetchChapterMembers(env, "u-1", SAMPLE_INPUT)).rejects.toMatchObject({
       name: "DirectoryError",
       code: "binding_error",
       message: "worker unavailable",
@@ -287,34 +246,33 @@ function createLocalUserDb(
 }
 
 describe("fetchUserAvatarsByEmails", () => {
-  it("resolves oidc_subject, passes it as actorUserId, and sanitizes returned URLs", async () => {
-    const listUserAvatarsByEmails = vi
-      .fn<() => Promise<MeetRpcResult<{ avatars: MeetUserAvatar[] }>>>()
-      .mockResolvedValue({
-        ok: true,
-        avatars: [
-          {
-            emailNormalized: "alice@example.com",
-            image: "https://lh3.googleusercontent.com/a/alice=s96-c",
-          },
-          {
-            emailNormalized: "unsafe-js@example.com",
-            image: "javascript:alert(1)",
-          },
-          {
-            emailNormalized: "unsafe-http@example.com",
-            image: "http://example.com/a.png",
-          },
-          {
-            emailNormalized: "unsafe-data@example.com",
-            image: "data:image/svg+xml,<svg></svg>",
-          },
-        ],
-      });
+  it("resolves oidc_subject, passes it as actorSub, and sanitizes returned URLs", async () => {
+    const findUsersByEmail = vi.fn<DirectoryService["findUsersByEmail"]>().mockResolvedValue({
+      ok: true,
+      users: [
+        {
+          emailNormalized: "alice@example.com",
+          image: "https://lh3.googleusercontent.com/a/alice=s96-c",
+        },
+        { emailNormalized: "no-avatar@example.com", image: null },
+        {
+          emailNormalized: "unsafe-js@example.com",
+          image: "javascript:alert(1)",
+        },
+        {
+          emailNormalized: "unsafe-http@example.com",
+          image: "http://example.com/a.png",
+        },
+        {
+          emailNormalized: "unsafe-data@example.com",
+          image: "data:image/svg+xml,<svg></svg>",
+        },
+      ],
+    });
     const { db, bound } = fakeUserDb("accounts-u-1");
     const env = {
       DB: db,
-      ACCOUNTS_DIRECTORY: { listUserAvatarsByEmails },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail },
     } as unknown as Env;
 
     const result = await fetchUserAvatarsByEmails(env, "u-1", [
@@ -326,8 +284,8 @@ describe("fetchUserAvatarsByEmails", () => {
     ]);
 
     expect(bound).toEqual([["u-1"]]);
-    expect(listUserAvatarsByEmails).toHaveBeenCalledWith({
-      actorUserId: "accounts-u-1",
+    expect(findUsersByEmail).toHaveBeenCalledWith({
+      actorSub: "accounts-u-1",
       emails: [
         "alice@example.com",
         "unsafe-js@example.com",
@@ -340,10 +298,10 @@ describe("fetchUserAvatarsByEmails", () => {
     );
   });
 
-  it("returns an empty Map without throwing on missing oidc_subject, RPC error, thrown exception, or absent method", async () => {
+  it("returns an empty Map without throwing on missing oidc_subject, RPC error, or thrown exception", async () => {
     const envMissingSub = {
       DB: fakeUserDb(null).db,
-      ACCOUNTS_DIRECTORY: { listUserAvatarsByEmails: vi.fn() },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail: vi.fn() },
     } as unknown as Env;
     await expect(
       fetchUserAvatarsByEmails(envMissingSub, "u-1", ["a@example.com"]),
@@ -352,7 +310,7 @@ describe("fetchUserAvatarsByEmails", () => {
     const envRpcFail = {
       DB: fakeUserDb("accounts-u-1").db,
       ACCOUNTS_DIRECTORY: {
-        listUserAvatarsByEmails: vi.fn().mockResolvedValue({ ok: false, code: "forbidden" }),
+        findUsersByEmail: vi.fn().mockResolvedValue({ ok: false, code: "forbidden" }),
       },
     } as unknown as Env;
     await expect(fetchUserAvatarsByEmails(envRpcFail, "u-1", ["a@example.com"])).resolves.toEqual(
@@ -362,20 +320,12 @@ describe("fetchUserAvatarsByEmails", () => {
     const envRpcThrow = {
       DB: fakeUserDb("accounts-u-1").db,
       ACCOUNTS_DIRECTORY: {
-        listUserAvatarsByEmails: vi.fn().mockRejectedValue(new Error("worker unavailable")),
+        findUsersByEmail: vi.fn().mockRejectedValue(new Error("worker unavailable")),
       },
     } as unknown as Env;
     await expect(fetchUserAvatarsByEmails(envRpcThrow, "u-1", ["a@example.com"])).resolves.toEqual(
       new Map(),
     );
-
-    const envOldBinding = {
-      DB: fakeUserDb("accounts-u-1").db,
-      ACCOUNTS_DIRECTORY: {},
-    } as unknown as Env;
-    await expect(
-      fetchUserAvatarsByEmails(envOldBinding, "u-1", ["a@example.com"]),
-    ).resolves.toEqual(new Map());
   });
 });
 
@@ -433,9 +383,9 @@ describe("resolveInviteeAvatars", () => {
       },
     ]);
 
-    const listUserAvatarsByEmails = vi.fn().mockResolvedValue({
+    const findUsersByEmail = vi.fn().mockResolvedValue({
       ok: true,
-      avatars: [
+      users: [
         {
           emailNormalized: "rpc@example.com",
           image: "https://lh3.googleusercontent.com/a/rpc-fresh=s96-c",
@@ -445,7 +395,7 @@ describe("resolveInviteeAvatars", () => {
 
     const env = {
       DB: db,
-      ACCOUNTS_DIRECTORY: { listUserAvatarsByEmails },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail },
     } as unknown as Env;
 
     const resolved = await resolveInviteeAvatars(
@@ -485,9 +435,9 @@ describe("resolveInviteeAvatars", () => {
     const env = {
       DB: db,
       ACCOUNTS_DIRECTORY: {
-        listUserAvatarsByEmails: vi.fn().mockResolvedValue({
+        findUsersByEmail: vi.fn().mockResolvedValue({
           ok: true,
-          avatars: [
+          users: [
             {
               emailNormalized: "viewer@example.com",
               image: "https://lh3.googleusercontent.com/a/viewer-accounts=s96-c",
@@ -517,20 +467,23 @@ describe("resolveInviteeAvatars", () => {
 
 describe("fetchRegisteredEmails", () => {
   it("resolves oidc_subject, chunks by 200 emails, and returns normalized Set", async () => {
-    const listRegisteredEmails = vi
-      .fn<(input: ListRegisteredEmailsInput) => Promise<MeetRpcResult<{ emails: string[] }>>>()
+    const findUsersByEmail = vi
+      .fn<DirectoryService["findUsersByEmail"]>()
       .mockResolvedValueOnce({
         ok: true,
-        emails: ["a.b@gmail.com", "alice@example.com"],
+        users: [
+          { emailNormalized: "ab@gmail.com", image: null },
+          { emailNormalized: "alice@example.com", image: "https://lh3.example/alice" },
+        ],
       })
       .mockResolvedValueOnce({
         ok: true,
-        emails: ["tail@example.com"],
+        users: [{ emailNormalized: "tail@example.com", image: null }],
       });
     const { db, bound } = fakeUserDb("accounts-u-1");
     const env = {
       DB: db,
-      ACCOUNTS_DIRECTORY: { listRegisteredEmails },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail },
     } as unknown as Env;
 
     const inputEmails = [
@@ -542,47 +495,39 @@ describe("fetchRegisteredEmails", () => {
     const result = await fetchRegisteredEmails(env, "u-1", inputEmails);
 
     expect(bound).toEqual([["u-1"]]);
-    expect(listRegisteredEmails).toHaveBeenCalledTimes(2);
-    expect(listRegisteredEmails.mock.calls[0]?.[0]).toMatchObject({
-      actorUserId: "accounts-u-1",
+    expect(findUsersByEmail).toHaveBeenCalledTimes(2);
+    expect(findUsersByEmail.mock.calls[0]?.[0]).toMatchObject({
+      actorSub: "accounts-u-1",
     });
-    expect(listRegisteredEmails.mock.calls[0]?.[0].emails).toHaveLength(200);
-    expect(listRegisteredEmails.mock.calls[1]?.[0].emails).toHaveLength(8);
+    expect(findUsersByEmail.mock.calls[0]?.[0].emails).toHaveLength(200);
+    expect(findUsersByEmail.mock.calls[1]?.[0].emails).toHaveLength(8);
     expect(result).toEqual(new Set(["ab@gmail.com", "alice@example.com", "tail@example.com"]));
   });
 
   it("returns empty Set for empty input without calling DB or RPC", async () => {
-    const listRegisteredEmails = vi.fn();
+    const findUsersByEmail = vi.fn();
     const env = {
       DB: fakeUserDb(null).db,
-      ACCOUNTS_DIRECTORY: { listRegisteredEmails },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail },
     } as unknown as Env;
 
     await expect(fetchRegisteredEmails(env, "u-1", ["  "])).resolves.toEqual(new Set());
-    expect(listRegisteredEmails).not.toHaveBeenCalled();
+    expect(findUsersByEmail).not.toHaveBeenCalled();
   });
 
-  it("returns null without throwing on missing oidc_subject, absent RPC method, RPC error, or exception", async () => {
+  it("returns null without throwing on missing oidc_subject, RPC error, or exception", async () => {
     const envMissingSub = {
       DB: fakeUserDb(null).db,
-      ACCOUNTS_DIRECTORY: { listRegisteredEmails: vi.fn() },
+      ACCOUNTS_DIRECTORY: { findUsersByEmail: vi.fn() },
     } as unknown as Env;
     await expect(
       fetchRegisteredEmails(envMissingSub, "u-1", ["a@example.com"]),
     ).resolves.toBeNull();
 
-    const envOldBinding = {
-      DB: fakeUserDb("accounts-u-1").db,
-      ACCOUNTS_DIRECTORY: {},
-    } as unknown as Env;
-    await expect(
-      fetchRegisteredEmails(envOldBinding, "u-1", ["a@example.com"]),
-    ).resolves.toBeNull();
-
     const envRpcFail = {
       DB: fakeUserDb("accounts-u-1").db,
       ACCOUNTS_DIRECTORY: {
-        listRegisteredEmails: vi.fn().mockResolvedValue({ ok: false, code: "internal_error" }),
+        findUsersByEmail: vi.fn().mockResolvedValue({ ok: false, code: "internal_error" }),
       },
     } as unknown as Env;
     await expect(fetchRegisteredEmails(envRpcFail, "u-1", ["a@example.com"])).resolves.toBeNull();
@@ -590,7 +535,7 @@ describe("fetchRegisteredEmails", () => {
     const envRpcThrow = {
       DB: fakeUserDb("accounts-u-1").db,
       ACCOUNTS_DIRECTORY: {
-        listRegisteredEmails: vi.fn().mockRejectedValue(new Error("worker unavailable")),
+        findUsersByEmail: vi.fn().mockRejectedValue(new Error("worker unavailable")),
       },
     } as unknown as Env;
     await expect(fetchRegisteredEmails(envRpcThrow, "u-1", ["a@example.com"])).resolves.toBeNull();

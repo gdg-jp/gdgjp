@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/gdg-jp/gdgjp/cli/internal/store"
 )
 
 func TestAuthorizationURLUsesPKCES256(t *testing.T) {
@@ -67,6 +69,34 @@ func withTestIssuer(t *testing.T, handler http.Handler) {
 	previous := issuer
 	issuer = server.URL
 	t.Cleanup(func() { issuer = previous })
+}
+
+func TestLogoutRevokesTheRefreshToken(t *testing.T) {
+	var form url.Values
+	withTestIssuer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/auth/oauth2/revoke" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+		}
+		form = r.PostForm
+	}))
+	if err := Logout(context.Background(), store.Credentials{AccessToken: "at", RefreshToken: "rt"}); err != nil {
+		t.Fatal(err)
+	}
+	if form.Get("client_id") != clientID || form.Get("token") != "rt" || form.Get("token_type_hint") != "refresh_token" {
+		t.Fatalf("unexpected form: %s", form.Encode())
+	}
+}
+
+func TestLogoutReportsServerFailure(t *testing.T) {
+	withTestIssuer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	if err := Logout(context.Background(), store.Credentials{RefreshToken: "rt"}); err == nil {
+		t.Fatal("expected an error when Accounts cannot revoke the token")
+	}
 }
 
 func TestRequestDeviceAuthorization(t *testing.T) {

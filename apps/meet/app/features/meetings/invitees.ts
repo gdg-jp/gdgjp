@@ -1,4 +1,4 @@
-import type { MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { DirectoryMember } from "@gdgjp/gdg-lib";
 import { isValidEmail, normalizeEmail } from "~/features/google/email";
 import type {
   InviteSourceKind,
@@ -26,7 +26,7 @@ export type ResolveInviteesInput = {
   creator: { userId: string; email: string; name: string };
   hostChapterId: number;
   sources: readonly InviteSourceInput[];
-  chapterMembers: readonly MeetDirectoryMember[];
+  chapterMembers: readonly DirectoryMember[];
   hostEmail: string;
 };
 

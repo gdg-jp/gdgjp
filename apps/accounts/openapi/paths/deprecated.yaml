@@ -1,0 +1,65 @@
+authorize:
+  get:
+    operationId: deprecatedAuthorize
+    deprecated: true
+    summary: Alias of /api/auth/oauth2/authorize
+    description: Use the authorization_endpoint from discovery.
+    responses:
+      '302': { description: Redirect to the client callback or sign-in page }
+token:
+  post:
+    operationId: deprecatedToken
+    deprecated: true
+    summary: Alias of /api/auth/oauth2/token without the device grant
+    description: Use the token_endpoint from discovery.
+    responses:
+      '200': { description: OAuth token response as defined by RFC 6749 }
+      '400': { $ref: ../components/responses/index.yaml#/BadRequest }
+userinfo:
+  get:
+    operationId: deprecatedUserinfoGet
+    deprecated: true
+    summary: Alias of /api/auth/oauth2/userinfo
+    description: Use the userinfo_endpoint from discovery.
+    security: [{ bearerAuth: [] }]
+    responses:
+      '200': { description: OIDC UserInfo claims }
+      '401': { $ref: ../components/responses/index.yaml#/Unauthorized }
+  post:
+    operationId: deprecatedUserinfoPost
+    deprecated: true
+    summary: Alias of /api/auth/oauth2/userinfo
+    description: Use the userinfo_endpoint from discovery.
+    security: [{ bearerAuth: [] }]
+    responses:
+      '200': { description: OIDC UserInfo claims }
+      '401': { $ref: ../components/responses/index.yaml#/Unauthorized }
+cliLogout:
+  post:
+    operationId: deprecatedCliLogout
+    deprecated: true
+    summary: Revoke the presented gdg-cli login
+    description: Use /api/auth/oauth2/revoke with the refresh token.
+    security: [{ bearerAuth: [] }]
+    responses:
+      '204': { description: Token revoked }
+      '401': { $ref: ../components/responses/index.yaml#/Unauthorized }
+googleWorkspaceToken:
+  post:
+    operationId: deprecatedGoogleWorkspaceToken
+    deprecated: true
+    summary: Alias of /api/google-workspace/v1/token
+    description: Use /api/google-workspace/v1/token.
+    security: [{ bearerAuth: [] }]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: ../components/schemas/index.yaml#/GoogleWorkspaceTokenRequest }
+    responses:
+      '200':
+        description: Short-lived Google access token
+        content:
+          application/json:
+            schema: { $ref: ../components/schemas/index.yaml#/GoogleWorkspaceToken }
+      default: { $ref: ../components/responses/index.yaml#/Failure }

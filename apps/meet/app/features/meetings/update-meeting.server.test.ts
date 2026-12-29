@@ -1,9 +1,14 @@
-import type { MeetActor, MeetDirectoryMember } from "@gdgjp/gdg-lib";
+import type { DirectoryMember } from "@gdgjp/gdg-lib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoogleConnectionRow } from "~/features/google/connection.server";
 import { GOOGLE_CONNECTION_AAD, encryptRefreshToken } from "~/features/google/encryption.server";
 import { resetGoogleAccessTokenCache } from "~/features/google/token.server";
-import type { MeetingInviteSourceRecord, MeetingInviteeRecord, MeetingRecord } from "./meeting";
+import type {
+  MeetActor,
+  MeetingInviteSourceRecord,
+  MeetingInviteeRecord,
+  MeetingRecord,
+} from "./meeting";
 import {
   resyncMeetingInvitees,
   summarizeInviteeDiff,
@@ -272,7 +277,7 @@ function createFakeEditDb(
 
 async function createEnvFixture(options: {
   connected?: boolean;
-  members?: MeetDirectoryMember[];
+  members?: DirectoryMember[];
   registeredEmails?: string[];
 }) {
   let connection: GoogleConnectionRow | null = null;
@@ -304,9 +309,12 @@ async function createEnvFixture(options: {
     ok: true,
     members: options.members ?? [],
   });
-  const listRegisteredEmails = vi.fn().mockResolvedValue({
+  const findUsersByEmail = vi.fn().mockResolvedValue({
     ok: true,
-    emails: options.registeredEmails ?? ["new-cohost@example.com"],
+    users: (options.registeredEmails ?? ["new-cohost@example.com"]).map((emailNormalized) => ({
+      emailNormalized,
+      image: null,
+    })),
   });
   const env = {
     DB: dbFixture.db,
@@ -315,7 +323,7 @@ async function createEnvFixture(options: {
     GOOGLE_CLIENT_SECRET: "google-client-secret",
     GOOGLE_TOKEN_ENCRYPTION_KEY: TEST_KEY,
     GOOGLE_HOST_EMAIL: HOST_EMAIL,
-    ACCOUNTS_DIRECTORY: { listChapterMembers, listRegisteredEmails },
+    ACCOUNTS_DIRECTORY: { listChapterMembers, findUsersByEmail },
     MEET_JOBS: { send: queueSend },
   } as unknown as Env;
 
@@ -493,7 +501,7 @@ describe("updateMeeting", () => {
       inviteeRemoved: true,
     });
     expect(listChapterMembers).toHaveBeenCalledWith({
-      actor: { ...ACTOR, user: { ...ACTOR.user, id: "accounts-u-creator" } },
+      actorSub: "accounts-u-creator",
       chapterIds: [1],
       roles: ["organizer"],
     });

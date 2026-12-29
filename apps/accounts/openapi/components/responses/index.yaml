@@ -10,3 +10,9 @@ BadRequest:
     application/json:
       schema:
         $ref: ../schemas/index.yaml#/ErrorResponse
+Failure:
+  description: The request could not be completed.
+  content:
+    application/json:
+      schema:
+        $ref: ../schemas/index.yaml#/ErrorResponse

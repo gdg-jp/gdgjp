@@ -5,7 +5,7 @@
 | RP session, browser/CLI access, chapter selection, return paths | `app/features/auth/` |
 | Post drafts, queries, media attachments, scheduling, X publishing, text/link metadata | `app/features/posts/` |
 | Post cards and composer controls | `app/features/posts/components/` |
-| Contributor policy, persistence, Accounts candidate search | `app/features/contributors/` |
+| Contributor policy, persistence, Accounts candidate search (`ACCOUNTS_DIRECTORY` RPC, `DirectoryService.searchUsers`) | `app/features/contributors/` |
 | X account persistence, OAuth transactions, provider calls and token refresh | `app/features/x-accounts/` |
 | Google Photos album settings, polling, import leases/uploads/completion, library selection | `app/features/google-photos/` |
 | Google Photos library screen | `app/routes/google-photos/` |

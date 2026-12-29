@@ -42,11 +42,11 @@ migrations_dir = "./migrations"
 binding = "ACCOUNTS"
 service = "gdgjp-accounts"
 
-# アクティブなチャプターメンバー一覧を取得する内部 RPC（gdgjp-accounts の MeetDirectoryService）
+# チャプターメンバー一覧とメールアドレスの照会に使う内部 RPC（gdgjp-accounts の DirectoryService）
 [[services]]
 binding = "ACCOUNTS_DIRECTORY"
 service = "gdgjp-accounts"
-entrypoint = "MeetDirectoryService"
+entrypoint = "DirectoryService"
 
 # 非同期メンバー同期・生成ファイル処理などのジョブキュー
 [[queues.producers]]

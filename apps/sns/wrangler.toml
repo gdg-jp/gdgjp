@@ -34,6 +34,11 @@ bucket_name = "gdgjp-sns-media"
 binding = "ACCOUNTS"
 service = "gdgjp-accounts"
 
+[[services]]
+binding = "ACCOUNTS_DIRECTORY"
+service = "gdgjp-accounts"
+entrypoint = "DirectoryService"
+
 [[routes]]
 pattern = "sns.gdgs.jp/*"
 zone_name = "gdgs.jp"

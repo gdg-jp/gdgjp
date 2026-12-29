@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAPTERS_SCOPE, trustedOAuthClientIds } from "~/features/auth/auth.server";
+import { CHAPTERS_SCOPE } from "~/features/auth/auth.server";
 import { collectSpecs, seedClients } from "~/features/oauth/seed-clients.server";
 
 function agentsEnv(
@@ -174,23 +174,5 @@ describe("seedClients agents client", () => {
     } as unknown as Env);
     expect(result).toEqual({ written: [], skipped: ["agents"] });
     expect(statements).toEqual([]);
-  });
-});
-
-describe("trustedOAuthClientIds", () => {
-  it("lists exactly the configured consent-skip trusted clients", () => {
-    expect(
-      trustedOAuthClientIds({
-        ...agentsEnv(),
-        TINYURL_CLIENT_ID: "tinyurl",
-        WIKI_CLIENT_ID: "wiki",
-        IMG_CLIENT_ID: "img",
-        SCHEDULER_CLIENT_ID: "scheduler",
-        SNS_CLIENT_ID: "sns",
-        PAY_CLIENT_ID: "pay",
-        MCP_CLIENT_ID: "mcp",
-      } as unknown as Env),
-    ).toEqual(["tinyurl", "wiki", "img", "scheduler", "sns", "agents", "pay", "mcp"]);
-    expect(trustedOAuthClientIds(agentsEnv())).toEqual(["agents"]);
   });
 });

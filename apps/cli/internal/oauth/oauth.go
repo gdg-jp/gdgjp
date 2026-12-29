@@ -77,25 +77,22 @@ func Login(ctx context.Context) (store.Credentials, error) {
 }
 
 func Logout(ctx context.Context, credentials store.Credentials) error {
-	accessToken := credentials.AccessToken
-	if accessToken == "" {
-		refreshed, err := Refresh(ctx, credentials.RefreshToken)
-		if err != nil {
-			return fmt.Errorf("refresh access token for logout: %w", err)
-		}
-		accessToken = refreshed.AccessToken
+	form := url.Values{
+		"client_id":       {clientID},
+		"token":           {credentials.RefreshToken},
+		"token_type_hint": {"refresh_token"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, issuer+"/api/cli/logout", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, issuer+"/api/auth/oauth2/revoke", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("contact GDG Japan Accounts: %w", err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusNoContent {
+	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("logout failed: %s: %s", response.Status, strings.TrimSpace(string(body)))
 	}

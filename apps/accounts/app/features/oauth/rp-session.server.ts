@@ -1,5 +1,6 @@
 import { CHAPTERS_CLAIM, IS_ADMIN_CLAIM } from "@gdgjp/gdg-lib/auth/claims";
 import { listActiveChaptersForUser } from "~/features/memberships/repository.server";
+import { parseBasicCredentials } from "~/features/oauth/basic-credentials";
 import { sha256Base64Url } from "~/lib/crypto.server";
 
 export async function handleRpSessionCheck(env: Env, request: Request): Promise<Response> {
@@ -62,35 +63,13 @@ type SessionUserRow = {
   isAdmin: number;
 };
 
-export function firstPartyRpClientIds(env: Env): string[] {
-  return [
-    env.TINYURL_CLIENT_ID,
-    env.WIKI_CLIENT_ID,
-    env.IMG_CLIENT_ID,
-    env.SCHEDULER_CLIENT_ID,
-    env.SNS_CLIENT_ID,
-    env.PAY_CLIENT_ID,
-    env.OST_CLIENT_ID,
-    env.ROSTER_CLIENT_ID,
-    env.MC_CLIENT_ID,
-    env.SCREEN_CLIENT_ID,
-    env.DECK_CLIENT_ID,
-    env.ROULETTE_CLIENT_ID,
-    env.PR_CLIENT_ID,
-    env.MEET_CLIENT_ID,
-    env.LIVE_TRANSLATE_CLIENT_ID,
-    env.AIZUCHI_CLIENT_ID,
-  ].filter(Boolean);
-}
-
 async function authenticateFirstPartyClient(env: Env, request: Request): Promise<string | null> {
   const credentials = parseBasicCredentials(request.headers.get("authorization"));
   if (!credentials) return null;
-  if (!firstPartyRpClientIds(env).includes(credentials.clientId)) return null;
 
   const client = await env.DB.prepare(
     `SELECT "clientSecret" AS clientSecret, "disabled" AS disabled
-     FROM "oauthClient" WHERE "clientId" = ? LIMIT 1`,
+     FROM "oauthClient" WHERE "clientId" = ? AND "userId" IS NULL LIMIT 1`,
   )
     .bind(credentials.clientId)
     .first<{ clientSecret: string | null; disabled: number | null }>();
@@ -98,29 +77,6 @@ async function authenticateFirstPartyClient(env: Env, request: Request): Promise
 
   const presented = await sha256Base64Url(credentials.clientSecret);
   return timingSafeEqual(presented, client.clientSecret) ? credentials.clientId : null;
-}
-
-function parseBasicCredentials(
-  header: string | null,
-): { clientId: string; clientSecret: string } | null {
-  if (!header?.startsWith("Basic ")) return null;
-  let decoded: string;
-  try {
-    decoded = atob(header.slice("Basic ".length).trim());
-  } catch {
-    return null;
-  }
-  const separator = decoded.indexOf(":");
-  if (separator <= 0) return null;
-  try {
-    // RFC 6749 §2.3.1: both parts are form-urlencoded before Basic encoding.
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, separator).replace(/\+/g, " ")),
-      clientSecret: decodeURIComponent(decoded.slice(separator + 1).replace(/\+/g, " ")),
-    };
-  } catch {
-    return null;
-  }
 }
 
 function timingSafeEqual(a: string, b: string): boolean {

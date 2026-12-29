@@ -6,7 +6,7 @@ import {
   refreshWorkspaceAccessToken,
   reserveTokenVendQuota,
 } from "~/features/google-workspace/google-workspace.server";
-import { requireCliTokenUser } from "~/features/oauth/cli-token.server";
+import { findCliToken } from "~/features/oauth/cli-token.server";
 import type { RouteRequestArgs } from "~/lib/route-args";
 
 /**
@@ -23,9 +23,7 @@ export async function vendWorkspaceToken({ request, context }: RouteRequestArgs)
   if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
   const env = context.cloudflare.env;
 
-  const authorization = request.headers.get("Authorization");
-  if (!authorization) return jsonError(401, "unauthorized");
-  const caller = await requireCliTokenUser(env, authorization).catch(() => null);
+  const caller = await findCliToken(env, request.headers.get("Authorization"));
   if (!caller) return jsonError(401, "unauthorized");
 
   const body = await request.json().catch(() => null);
@@ -35,19 +33,19 @@ export async function vendWorkspaceToken({ request, context }: RouteRequestArgs)
       : null;
   if (!targetUserId) return jsonError(400, "invalid_request", "userId is required");
 
-  if (caller.id !== env.AGENTS_SERVICE_ACCOUNT_USER_ID) {
-    await recordTokenVendAudit(env.DB, caller.id, targetUserId, "forbidden_caller");
+  if (caller.userId !== env.AGENTS_SERVICE_ACCOUNT_USER_ID) {
+    await recordTokenVendAudit(env.DB, caller.userId, targetUserId, "forbidden_caller");
     return jsonError(403, "forbidden");
   }
 
-  if (!(await reserveTokenVendQuota(env.DB, caller.id))) {
-    await recordTokenVendAudit(env.DB, caller.id, targetUserId, "rate_limited");
+  if (!(await reserveTokenVendQuota(env.DB, caller.userId))) {
+    await recordTokenVendAudit(env.DB, caller.userId, targetUserId, "rate_limited");
     return jsonError(429, "rate_limited");
   }
 
   const connection = await getWorkspaceConnection(env.DB, targetUserId);
   if (!connection || connection.revokedAt) {
-    await recordTokenVendAudit(env.DB, caller.id, targetUserId, "not_connected");
+    await recordTokenVendAudit(env.DB, caller.userId, targetUserId, "not_connected");
     return jsonError(404, "not_connected");
   }
 
@@ -60,12 +58,12 @@ export async function vendWorkspaceToken({ request, context }: RouteRequestArgs)
   );
   const refreshed = await refreshWorkspaceAccessToken(env, refreshToken);
   if (!refreshed.ok) {
-    await recordTokenVendAudit(env.DB, caller.id, targetUserId, "google_error");
+    await recordTokenVendAudit(env.DB, caller.userId, targetUserId, "google_error");
     return jsonError(502, "google_error");
   }
 
   await reencryptWorkspaceConnectionIfStale(env, env.DB, targetUserId, connection, refreshToken);
-  await recordTokenVendAudit(env.DB, caller.id, targetUserId, "ok");
+  await recordTokenVendAudit(env.DB, caller.userId, targetUserId, "ok");
   return Response.json(
     { access_token: refreshed.accessToken, expires_in: refreshed.expiresIn },
     { headers: { "Cache-Control": "no-store" } },

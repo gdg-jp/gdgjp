@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const memberships = vi.hoisted(() => ({ listActiveChaptersForUser: vi.fn() }));
@@ -6,8 +8,7 @@ vi.mock("~/features/memberships/repository.server", () => ({
 }));
 
 import { sha256Base64Url } from "~/lib/crypto.server";
-import { firstPartyRpClientIds, handleRpSessionCheck } from "./rp-session.server";
-import { collectSpecs } from "./seed-clients.server";
+import { handleRpSessionCheck } from "./rp-session.server";
 
 type Row = Record<string, unknown> | null;
 
@@ -36,7 +37,7 @@ function fakeDb(rows: { client?: Row; session?: Row }) {
 }
 
 function env(db: D1Database) {
-  return { DB: db, OST_CLIENT_ID: "ost", WIKI_CLIENT_ID: "wiki" } as unknown as Env;
+  return { DB: db } as unknown as Env;
 }
 
 function check(body: unknown, credentials = "ost:secret") {
@@ -203,19 +204,40 @@ describe("handleRpSessionCheck", () => {
       session: rows.session,
     });
     const response = await handleRpSessionCheck(
-      { DB: db, OST_CLIENT_ID: "o st" } as unknown as Env,
+      env(db),
       check({ sid: "sid-1", sub: "user-1" }, "o+st:s+cret"),
     );
     expect(response.status).toBe(200);
   });
 
-  it("refuses clients that are not first-party relying parties", async () => {
-    const { db } = fakeDb(await liveSession());
-    const response = await handleRpSessionCheck(
-      env(db),
-      check({ sid: "sid-1", sub: "user-1" }, "third-party:secret"),
-    );
-    expect(response.status).toBe(401);
+  it("accepts exactly the enabled clients that no developer owns", async () => {
+    const raw = new DatabaseSync(":memory:");
+    const directory = new URL("../../../migrations/", import.meta.url);
+    for (const file of readdirSync(directory).sort()) {
+      raw.exec(readFileSync(new URL(file, directory), "utf8"));
+    }
+    const secret = await sha256Base64Url("secret");
+    raw.exec(`INSERT INTO "user" (id, name, email) VALUES ('owner', 'Owner', 'o@example.com');
+      INSERT INTO chapters (id, slug, name, kind) VALUES (9001, 'test-chapter', 'Test Chapter', 'gdg');
+      INSERT INTO memberships (user_id, chapter_id, role, status)
+        VALUES ('owner', 9001, 'member', 'active');
+      INSERT INTO "oauthClient" (id, "clientId", "clientSecret", "redirectUris", "userId") VALUES
+        ('c1', 'play', '${secret}', '[]', NULL),
+        ('c2', 'dev-app', '${secret}', '[]', 'owner')`);
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...params: SQLInputValue[]) => ({
+          first: async () => raw.prepare(sql).get(...params) ?? null,
+        }),
+      }),
+    } as unknown as D1Database;
+    const statusFor = async (credentials: string) =>
+      (await handleRpSessionCheck(env(db), check({ sid: "none", sub: "x" }, credentials))).status;
+
+    await expect(statusFor("play:secret")).resolves.toBe(200);
+    await expect(statusFor("dev-app:secret")).resolves.toBe(401);
+    await expect(statusFor("gdg-cli:")).resolves.toBe(401);
+    await expect(statusFor("unknown:secret")).resolves.toBe(401);
   });
 
   it("rejects a body without a non-empty string sid and sub", async () => {
@@ -238,21 +260,5 @@ describe("handleRpSessionCheck", () => {
     const response = await handleRpSessionCheck(env(db), notJson);
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "invalid_request" });
-  });
-
-  it("lists only the first-party client IDs that are configured", () => {
-    expect(
-      firstPartyRpClientIds({ OST_CLIENT_ID: "ost", WIKI_CLIENT_ID: "wiki" } as unknown as Env),
-    ).toEqual(["wiki", "ost"]);
-  });
-
-  it("accepts every seeded gdg-lib relying party (all but the agents and MCP clients)", () => {
-    const all = new Proxy({} as Env, {
-      get: (_, key) => (typeof key === "string" ? key.toLowerCase() : undefined),
-    });
-    const seeded = collectSpecs(all)
-      .map((spec) => spec.clientId)
-      .filter((id) => id !== "agents_client_id" && id !== "mcp_client_id");
-    expect(firstPartyRpClientIds(all).sort()).toEqual(seeded.sort());
   });
 });

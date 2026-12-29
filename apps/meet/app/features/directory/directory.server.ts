@@ -1,15 +1,16 @@
-import type {
-  AuthUser,
-  ListChapterMembersInput,
-  ListRegisteredEmailsInput,
-  ListUserAvatarsByEmailsInput,
-  MeetDirectoryMember,
-  MeetDirectoryService,
-  MeetRpcResult,
-  MeetUserAvatar,
+import {
+  type AuthUser,
+  type DirectoryChapter,
+  type DirectoryEmailMatch,
+  type DirectoryMember,
+  type DirectoryService,
+  type ListDirectoryMembersInput,
+  type ListDirectoryMembersResult,
+  fetchChapterDirectory,
+  findAccountsSubject,
 } from "@gdgjp/gdg-lib";
 import { normalizeEmail } from "~/features/google/email";
-import { type ChapterSummary, sanitizeAvatarUrl } from "./directory";
+import { sanitizeAvatarUrl } from "./directory";
 
 const SQL_EMAIL_CHUNK_SIZE = 50;
 const RPC_EMAIL_CHUNK_SIZE = 200;
@@ -24,79 +25,38 @@ export class DirectoryError extends Error {
   }
 }
 
-function meetDirectoryService(env: Env): MeetDirectoryService {
-  return env.ACCOUNTS_DIRECTORY as unknown as MeetDirectoryService;
+function directoryService(env: Env): DirectoryService {
+  return env.ACCOUNTS_DIRECTORY as unknown as DirectoryService;
 }
 
-async function resolveAccountsUserId(env: Env, localUserId: string): Promise<string> {
-  const row = await env.DB.prepare(`SELECT oidc_subject FROM "user" WHERE id = ? LIMIT 1`)
-    .bind(localUserId)
-    .first<{ oidc_subject: string | null }>();
-  if (!row?.oidc_subject) {
+async function requireAccountsSubject(env: Env, localUserId: string): Promise<string> {
+  const subject = await findAccountsSubject(env.DB, localUserId);
+  if (!subject) {
     throw new DirectoryError("forbidden", "GDG Accounts のユーザー ID を特定できません");
   }
-  return row.oidc_subject;
+  return subject;
 }
 
-export async function fetchChaptersDirectory(env: Env): Promise<ChapterSummary[]> {
-  const url = new URL("/api/chapters/directory", env.ACCOUNTS_URL).toString();
-  const response = await env.ACCOUNTS.fetch(url);
-  if (!response.ok) {
+export async function fetchChaptersDirectory(env: Env): Promise<DirectoryChapter[]> {
+  try {
+    return await fetchChapterDirectory(env);
+  } catch (error) {
     throw new DirectoryError(
       "chapters_fetch_failed",
-      `チャプター一覧の取得に失敗しました (HTTP ${response.status})`,
+      `チャプター一覧の取得に失敗しました (${error instanceof Error ? error.message : String(error)})`,
     );
   }
-
-  let data: { chapters?: unknown };
-  try {
-    data = (await response.json()) as { chapters?: unknown };
-  } catch {
-    throw new DirectoryError(
-      "invalid_chapters_response",
-      "チャプター一覧の JSON 解析に失敗しました",
-    );
-  }
-
-  if (!data || !Array.isArray(data.chapters)) {
-    throw new DirectoryError(
-      "invalid_chapters_response",
-      "チャプター一覧のレスポンス形式が不正です",
-    );
-  }
-
-  return data.chapters.map((raw) => {
-    if (!raw || typeof raw !== "object") {
-      throw new DirectoryError("invalid_chapters_response", "チャプター要素の形式が不正です");
-    }
-    const item = raw as Record<string, unknown>;
-    const id = Number(item.id);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-      throw new DirectoryError("invalid_chapters_response", "チャプター ID の形式が不正です");
-    }
-    return {
-      id,
-      slug: String(item.slug ?? ""),
-      name: String(item.name ?? ""),
-      kind: String(item.kind ?? ""),
-      region: String(item.region ?? ""),
-    };
-  });
 }
 
 export async function fetchChapterMembers(
   env: Env,
-  input: ListChapterMembersInput,
-): Promise<MeetDirectoryMember[]> {
-  const service = meetDirectoryService(env);
-  const accountsUserId = await resolveAccountsUserId(env, input.actor.user.id);
-  const rpcInput: ListChapterMembersInput = {
-    ...input,
-    actor: { ...input.actor, user: { ...input.actor.user, id: accountsUserId } },
-  };
-  let result: MeetRpcResult<{ members: MeetDirectoryMember[] }>;
+  localUserId: string,
+  input: Omit<ListDirectoryMembersInput, "actorSub">,
+): Promise<DirectoryMember[]> {
+  const actorSub = await requireAccountsSubject(env, localUserId);
+  let result: ListDirectoryMembersResult;
   try {
-    result = await service.listChapterMembers(rpcInput);
+    result = await directoryService(env).listChapterMembers({ ...input, actorSub });
   } catch (error) {
     throw new DirectoryError(
       "binding_error",
@@ -104,9 +64,7 @@ export async function fetchChapterMembers(
     );
   }
 
-  if (!result.ok) {
-    throw new DirectoryError(result.code, result.message);
-  }
+  if (!result.ok) throw new DirectoryError(result.code);
   return result.members;
 }
 
@@ -126,6 +84,31 @@ function deduplicateNormalizedEmails(emails: readonly string[]): string[] {
   return [...unique];
 }
 
+async function findUsersInChunks(
+  env: Env,
+  localUserId: string,
+  uniqueEmails: readonly string[],
+): Promise<(DirectoryEmailMatch[] | null)[]> {
+  let actorSub: string;
+  try {
+    actorSub = await requireAccountsSubject(env, localUserId);
+  } catch {
+    return [null];
+  }
+
+  const chunks: (DirectoryEmailMatch[] | null)[] = [];
+  for (let offset = 0; offset < uniqueEmails.length; offset += RPC_EMAIL_CHUNK_SIZE) {
+    const emails = uniqueEmails.slice(offset, offset + RPC_EMAIL_CHUNK_SIZE);
+    try {
+      const result = await directoryService(env).findUsersByEmail({ actorSub, emails });
+      chunks.push(result.ok ? result.users : null);
+    } catch {
+      chunks.push(null);
+    }
+  }
+  return chunks;
+}
+
 export async function fetchUserAvatarsByEmails(
   env: Env,
   localUserId: string,
@@ -134,38 +117,13 @@ export async function fetchUserAvatarsByEmails(
   const uniqueEmails = deduplicateNormalizedEmails(emails);
   if (uniqueEmails.length === 0) return new Map();
 
-  let actorUserId: string;
-  try {
-    actorUserId = await resolveAccountsUserId(env, localUserId);
-  } catch {
-    return new Map();
-  }
-
-  const service = meetDirectoryService(env);
-  if (typeof service?.listUserAvatarsByEmails !== "function") {
-    return new Map();
-  }
-
   const avatars = new Map<string, string>();
-  for (let offset = 0; offset < uniqueEmails.length; offset += RPC_EMAIL_CHUNK_SIZE) {
-    const chunk = uniqueEmails.slice(offset, offset + RPC_EMAIL_CHUNK_SIZE);
-    const rpcInput: ListUserAvatarsByEmailsInput = { actorUserId, emails: chunk };
-    let result: MeetRpcResult<{ avatars: MeetUserAvatar[] }>;
-    try {
-      result = await service.listUserAvatarsByEmails(rpcInput);
-    } catch {
-      continue;
-    }
-    if (!result.ok || !Array.isArray(result.avatars)) continue;
-    for (const entry of result.avatars) {
-      const normalized = normalizeEmail(entry.emailNormalized);
-      const safeUrl = sanitizeAvatarUrl(entry.image);
-      if (normalized && safeUrl && !avatars.has(normalized)) {
-        avatars.set(normalized, safeUrl);
-      }
+  for (const users of await findUsersInChunks(env, localUserId, uniqueEmails)) {
+    for (const { emailNormalized, image } of users ?? []) {
+      const safeUrl = sanitizeAvatarUrl(image);
+      if (safeUrl) avatars.set(emailNormalized, safeUrl);
     }
   }
-
   return avatars;
 }
 
@@ -177,39 +135,11 @@ export async function fetchRegisteredEmails(
   const uniqueEmails = deduplicateNormalizedEmails(emails);
   if (uniqueEmails.length === 0) return new Set();
 
-  let actorUserId: string;
-  try {
-    actorUserId = await resolveAccountsUserId(env, localUserId);
-  } catch {
-    return null;
-  }
-
-  const service = meetDirectoryService(env);
-  if (typeof service?.listRegisteredEmails !== "function") {
-    return null;
-  }
-
   const registered = new Set<string>();
-  for (let offset = 0; offset < uniqueEmails.length; offset += RPC_EMAIL_CHUNK_SIZE) {
-    const chunk = uniqueEmails.slice(offset, offset + RPC_EMAIL_CHUNK_SIZE);
-    const rpcInput: ListRegisteredEmailsInput = { actorUserId, emails: chunk };
-    let result: MeetRpcResult<{ emails: string[] }>;
-    try {
-      result = await service.listRegisteredEmails(rpcInput);
-    } catch {
-      return null;
-    }
-    if (!result.ok || !Array.isArray(result.emails)) {
-      return null;
-    }
-    for (const email of result.emails) {
-      const normalized = normalizeEmail(email);
-      if (normalized) {
-        registered.add(normalized);
-      }
-    }
+  for (const users of await findUsersInChunks(env, localUserId, uniqueEmails)) {
+    if (!users) return null;
+    for (const { emailNormalized } of users) registered.add(emailNormalized);
   }
-
   return registered;
 }
 

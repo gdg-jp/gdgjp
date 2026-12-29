@@ -22,7 +22,7 @@ import {
 } from "@gdgjp/design-system";
 import { useId, useState } from "react";
 import { Form, Link as RouterLink, useFetcher, useNavigation } from "react-router";
-import type { ChapterSummary } from "~/features/directory/directory";
+import type { ChapterOption } from "~/features/directory/directory";
 import type { AdditionalChapterRow, CreateMeetingFieldErrors } from "../form";
 import {
   DEFAULT_MEETING_AUTO_ARTIFACTS,
@@ -55,7 +55,7 @@ export type MeetingFormProps = {
   userChapters?: UserChapterOption[];
   primaryChapterId: number;
   hostChapterName?: string;
-  allChapters: ChapterSummary[];
+  allChapters: ChapterOption[];
   defaultTitle?: string;
   defaultDescription?: string;
   defaultDate: string;

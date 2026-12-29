@@ -145,22 +145,7 @@ export async function requireUser(env: Env, request: Request): Promise<AuthUser>
   return user;
 }
 
-export function trustedOAuthClientIds(env: Env): string[] {
-  return [
-    env.TINYURL_CLIENT_ID,
-    env.WIKI_CLIENT_ID,
-    env.IMG_CLIENT_ID,
-    env.SCHEDULER_CLIENT_ID,
-    env.SNS_CLIENT_ID,
-    env.AGENTS_CLIENT_ID,
-    env.PAY_CLIENT_ID,
-    env.MCP_CLIENT_ID,
-  ].filter(Boolean);
-}
-
 function buildAuth(env: Env) {
-  const trustedClientIds = trustedOAuthClientIds(env);
-
   return betterAuth({
     baseURL: env.APP_URL,
     basePath: "/api/auth",
@@ -244,7 +229,6 @@ function buildAuth(env: Env) {
         advertisedMetadata: {
           claims_supported: [CHAPTERS_CLAIM, IS_ADMIN_CLAIM, CLIENT_CLAIM],
         },
-        cachedTrustedClients: new Set<string>(trustedClientIds),
         accessTokenExpiresIn: 60 * 60,
         refreshTokenExpiresIn: 60 * 60 * 24 * 30,
         grantTypes: ["authorization_code", "refresh_token"],
