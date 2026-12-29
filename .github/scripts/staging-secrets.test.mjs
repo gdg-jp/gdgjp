@@ -121,6 +121,11 @@ test("sync removes credentials and refuses unreviewed credential columns", () =>
   assert.ok(wiki.statements.includes('DELETE FROM "oidc_session";'));
   assert.ok(wiki.statements.includes('DELETE FROM "google_drive_tokens";'));
   assert.ok(!wiki.statements.some((sql) => sql.includes("fcm_tokens")));
+  const aizuchi = scrubPlan("gdgjp-aizuchi-db", {
+    oidc_session: ["access_token", "refresh_token", "id_token", "access_token_expires_at"],
+  });
+  assert.deepEqual(aizuchi.unreviewed, []);
+  assert.deepEqual(aizuchi.statements, ['DELETE FROM "oidc_session";']);
   assert.ok(isCredentialColumn("discord_webhook_cipher"));
   assert.ok(!isCredentialColumn("title"));
 });

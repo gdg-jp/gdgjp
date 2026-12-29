@@ -2,6 +2,7 @@ const CREDENTIAL_COLUMN =
   /(token|secret|password|private|cipher|_enc$|credential|nonce|cookie|webhook|api_?key)/i;
 
 const RP_DATABASES = [
+  "gdgjp-aizuchi-db",
   "gdgjp-deck-db",
   "gdgjp-img-db",
   "gdgjp-live-translate-db",

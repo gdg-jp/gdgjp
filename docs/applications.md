@@ -87,6 +87,12 @@ Applications live in `apps/` and shared libraries in `packages/`. Workspace glob
   Workers and an `apps/accounts/` relying party; D1 (`DB`) holds only auth tables (`user`,
   `oidc_session`) and `ACCOUNTS` service binding authorizes organizers to mint short-lived Gemini
   ephemeral tokens via `POST /api/auth/ephemeral-token` (`apps/live-translate/docs/`).
+- `apps/aizuchi/` is the slide danmaku (audience reaction overlay) tool (`aizuchi.gdgs.jp`):
+  organizers manage events and tracks while audience comments flow over speaker slides. React
+  Router v7 SSR on Cloudflare Workers and an `apps/accounts/` relying party gated by chapter
+  membership; Stage 01 holds only auth tables (`user`, `oidc_session`) in D1 (`DB`) and the
+  `ACCOUNTS` service binding, with registry UI, Durable Objects, posting, overlay/stage views, and
+  the desktop shell landing in Stages 02–05.
 - `apps/qr/` is the URL and Wi-Fi QR code generator with an optional Material Design 3 Expressive
   style (`qr.gdgs.jp`): React Router v7 SSR on Cloudflare Workers with no login, no D1 database,
   and client-side QR rendering, PNG/SVG export, printable cards, and `?text=` deep-linking from

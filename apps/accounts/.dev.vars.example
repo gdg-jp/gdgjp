@@ -64,5 +64,8 @@ MEET_REDIRECT_URLS=http://localhost:5193/api/auth/callback/gdgjp
 LIVE_TRANSLATE_CLIENT_SECRET=""
 LIVE_TRANSLATE_CLIENT_ID=live-translate
 LIVE_TRANSLATE_REDIRECT_URLS=http://localhost:5195/api/auth/callback/gdgjp
+AIZUCHI_CLIENT_SECRET=""
+AIZUCHI_CLIENT_ID=aizuchi
+AIZUCHI_REDIRECT_URLS=http://localhost:5196/api/auth/callback/gdgjp
 
 RESEND_API_KEY=""
